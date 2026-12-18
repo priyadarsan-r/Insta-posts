@@ -16,6 +16,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
+      - name: Setup Node.js (for HyperFrames)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install HyperFrames CLI
+        run: npm install -g hyperframes
           
       - name: Install System Utilities (FFmpeg & ImageMagick)
         run: |
@@ -43,7 +51,7 @@ jobs:
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/pip install requests beautifulsoup4 google-genai kokoro-onnx soundfile setuptools-rust openai-whisper playwright "moviepy<2.0.0"
+          venv/bin/pip install requests beautifulsoup4 google-genai kokoro-onnx soundfile setuptools-rust openai-whisper playwright
           venv/bin/playwright install chromium
 
       - name: Install Playwright OS Dependencies

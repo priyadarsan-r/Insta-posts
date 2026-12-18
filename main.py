@@ -12,8 +12,10 @@ from kokoro_onnx import Kokoro
 import whisper
 import warnings
 warnings.filterwarnings("ignore")
+import html
+import shutil
+import subprocess
 from playwright.async_api import async_playwright
-from moviepy.editor import ImageClip, AudioFileClip, TextClip, CompositeVideoClip, concatenate_videoclips
 
 # --- SECRETS & CONFIG ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
@@ -166,111 +168,323 @@ async def capture_visuals():
         await browser.close()
     print("✅ Screenshots captured.")
 
-def _make_vignette_overlay(width=1080, height=1920):
-    """Create a subtle top/bottom dark gradient overlay so text and badges stay readable."""
-    arr = np.zeros((height, width, 4), dtype=np.uint8)
-    # Top gradient (0..320px)
-    top_h = 320
-    alpha_top = np.linspace(150, 0, top_h, dtype=np.uint8)[:, None]
-    arr[:top_h, :, 3] = alpha_top
-    # Bottom gradient (1100..1920px)
-    bot_start = 1100
-    bot_h = height - bot_start
-    alpha_bot = np.linspace(0, 190, bot_h, dtype=np.uint8)[:, None]
-    arr[bot_start:, :, 3] = alpha_bot
-    return arr
+def _parse_srt(srt_path):
+    with open(srt_path, "r", encoding="utf-8") as f:
+        blocks = [b for b in f.read().strip().split("\n\n") if b.strip()]
+
+    def to_sec(t_str):
+        h, m, s_ms = t_str.split(":")
+        return int(h) * 3600 + int(m) * 60 + int(s_ms.split(",")[0]) + int(s_ms.split(",")[1]) / 1000.0
+
+    cues = []
+    for block in blocks:
+        lines = block.split("\n")
+        if len(lines) >= 3:
+            start_str, end_str = lines[1].split(" --> ")
+            start = to_sec(start_str)
+            end = max(start + 0.05, to_sec(end_str))
+            cues.append({
+                "start": round(start, 3),
+                "duration": round(end - start, 3),
+                "text": " ".join(lines[2:]).strip(),
+            })
+    return cues
+
+def _build_hyperframes_project(repos, cues, total_dur):
+    hf_dir = os.path.abspath("hf_project")
+    assets_dir = os.path.join(hf_dir, "assets")
+    if os.path.exists(hf_dir):
+        shutil.rmtree(hf_dir)
+    os.makedirs(assets_dir, exist_ok=True)
+
+    shutil.copy2(OUTPUT_AUDIO, os.path.join(assets_dir, "voiceover.wav"))
+    for i in range(len(repos)):
+        shutil.copy2(f"repo_{i}.png", os.path.join(assets_dir, f"repo_{i}.png"))
+
+    n_repos = max(1, len(repos))
+    intro_dur = round(min(3.5, total_dur * 0.12), 2)
+    outro_dur = round(min(3.0, total_dur * 0.10), 2)
+    scroll_total = round(min(5.0, max(1.0, total_dur - intro_dur - outro_dur)), 2)
+    scroll_start = intro_dur
+    cards_start = round(scroll_start + scroll_total, 2)
+    cards_total = round(max(1.0, total_dur - cards_start - outro_dur), 2)
+    card_dur = round(cards_total / n_repos, 2)
+    scroll_each = round(scroll_total / n_repos, 2)
+
+    repo_chips_html = "".join(
+        f'<span class="chip">{html.escape(r["name"])}</span>' for r in repos
+    )
+
+    scroll_scenes_html = []
+    scroll_js_lines = []
+    for i, r in enumerate(repos):
+        s_start = round(scroll_start + i * scroll_each, 2)
+        s_dur = scroll_each if i < n_repos - 1 else round(scroll_total - i * scroll_each, 2)
+        scroll_scenes_html.append(f'''
+        <div id="scroll-{i}" class="scene scroll-scene" data-start="{s_start}" data-duration="{s_dur}" data-track-index="1">
+            <div class="live-pill"><span class="dot"></span> LIVE REPO PREVIEW &middot; {i+1}/{n_repos}</div>
+            <div class="browser-frame">
+                <div class="browser-bar">
+                    <span class="traffic r"></span><span class="traffic y"></span><span class="traffic g"></span>
+                    <span class="url-bar">github.com/{html.escape(r["name"])}</span>
+                </div>
+                <div class="browser-viewport">
+                    <img id="scroll-img-{i}" class="scroll-img" src="assets/repo_{i}.png" alt="{html.escape(r['name'])}" />
+                </div>
+            </div>
+        </div>''')
+        scroll_js_lines.append(f'''
+        (() => {{
+            const tl = gsap.timeline({{ paused: true }});
+            tl.fromTo("#scroll-img-{i}", {{ y: 0 }}, {{ y: -420, duration: {s_dur}, ease: "power1.inOut" }});
+            window.__timelines["scroll-{i}"] = tl;
+        }})();''')
+
+    card_scenes_html = []
+    card_js_lines = []
+    for i, r in enumerate(repos):
+        c_start = round(cards_start + i * card_dur, 2)
+        c_dur = card_dur if i < n_repos - 1 else round(max(0.5, total_dur - outro_dur - c_start), 2)
+        parts = r["name"].split("/", 1)
+        owner = parts[0] if len(parts) == 2 else "github"
+        repo_title = parts[1] if len(parts) == 2 else r["name"]
+        desc = html.escape(r.get("description", "Trending Python repository."))
+        card_scenes_html.append(f'''
+        <div id="card-{i}" class="scene card-scene" data-start="{c_start}" data-duration="{c_dur}" data-track-index="1">
+            <div class="card-glow"></div>
+            <div class="repo-card" id="repo-card-{i}">
+                <div class="card-top">
+                    <span class="index-badge">0{i+1} / 0{n_repos}</span>
+                    <span class="lang-badge">Python &bull; Trending</span>
+                </div>
+                <div class="owner-name">{html.escape(owner)} /</div>
+                <h2 class="repo-title">{html.escape(repo_title)}</h2>
+                <p class="repo-desc">{desc}</p>
+                <div class="terminal-box">
+                    <div class="term-line"><span class="prompt">$</span> git clone https://github.com/{html.escape(r["name"])}.git</div>
+                    <div class="term-line dim">Cloning into '{html.escape(repo_title)}'... done.</div>
+                </div>
+                <div class="progress-track"><div class="progress-fill" id="prog-{i}"></div></div>
+            </div>
+        </div>''')
+        card_js_lines.append(f'''
+        (() => {{
+            const tl = gsap.timeline({{ paused: true }});
+            tl.fromTo("#repo-card-{i}", {{ y: 50, opacity: 0, scale: 0.96 }}, {{ y: 0, opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }});
+            tl.fromTo("#prog-{i}", {{ scaleX: 0 }}, {{ scaleX: 1, duration: {c_dur}, ease: "none" }}, 0);
+            window.__timelines["card-{i}"] = tl;
+        }})();''')
+
+    subs_html = "\n".join(
+        f'<div class="subtitle" data-start="{c["start"]}" data-duration="{c["duration"]}" data-track-index="3"><span>{html.escape(c["text"])}</span></div>'
+        for c in cues
+    )
+
+    outro_start = round(max(0, total_dur - outro_dur), 2)
+    html_content = f'''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Trending GitHub Repos</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    background: #07090f;
+    color: #f8fafc;
+    font-family: "Liberation Sans", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+  }}
+  #root {{
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    background: radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.16), transparent 45%),
+                radial-gradient(circle at 80% 80%, rgba(168, 85, 247, 0.16), transparent 45%),
+                #07090f;
+    overflow: hidden;
+  }}
+  .grid-bg {{
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-size: 64px 64px;
+    pointer-events: none;
+  }}
+  .scene {{
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 80px 64px;
+  }}
+  .hook-pill {{
+    background: rgba(56, 189, 248, 0.15);
+    border: 2px solid rgba(56, 189, 248, 0.5);
+    color: #7dd3fc;
+    font-size: 30px; font-weight: 700; letter-spacing: 3px;
+    padding: 14px 32px; border-radius: 999px;
+    margin-bottom: 42px; text-transform: uppercase;
+  }}
+  .hook-title {{
+    font-size: 86px; font-weight: 800; line-height: 1.08;
+    text-align: center; letter-spacing: -2px;
+    margin-bottom: 48px;
+  }}
+  .hook-title span {{ color: #FFE84D; }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }}
+  .chip {{
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.14);
+    padding: 14px 26px; border-radius: 16px;
+    font-size: 28px; color: #cbd5e1; font-weight: 600;
+  }}
+  .live-pill {{
+    display: flex; align-items: center; gap: 14px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 2px solid rgba(239, 68, 68, 0.6);
+    padding: 14px 30px; border-radius: 999px;
+    font-size: 28px; font-weight: 700; letter-spacing: 2px;
+    margin-bottom: 28px;
+  }}
+  .dot {{
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #ef4444; box-shadow: 0 0 14px #ef4444;
+  }}
+  .browser-frame {{
+    width: 940px; height: 1180px;
+    border-radius: 28px;
+    border: 2px solid rgba(255,255,255,0.15);
+    background: #0d1117;
+    overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.65);
+    margin-bottom: 200px;
+  }}
+  .browser-bar {{
+    height: 64px; background: #161b22;
+    display: flex; align-items: center; gap: 12px; padding: 0 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }}
+  .traffic {{ width: 16px; height: 16px; border-radius: 50%; }}
+  .r {{ background: #ff5f56; }} .y {{ background: #ffbd2e; }} .g {{ background: #27c93f; }}
+  .url-bar {{
+    margin-left: 16px; color: #8b949e; font-size: 24px;
+    background: #0d1117; padding: 8px 20px; border-radius: 10px; flex: 1;
+  }}
+  .browser-viewport {{ width: 100%; height: 1116px; overflow: hidden; position: relative; }}
+  .scroll-img {{ width: 100%; display: block; }}
+  .repo-card {{
+    width: 940px;
+    background: rgba(17, 24, 39, 0.88);
+    border: 2px solid rgba(255,255,255,0.12);
+    border-radius: 36px;
+    padding: 58px;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.55);
+    margin-bottom: 220px;
+  }}
+  .card-top {{
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 40px;
+  }}
+  .index-badge {{
+    font-size: 32px; font-weight: 800; color: #07090f;
+    background: #FFE84D; padding: 10px 26px; border-radius: 999px;
+  }}
+  .lang-badge {{
+    font-size: 28px; color: #94a3b8; font-weight: 600;
+  }}
+  .owner-name {{ font-size: 38px; color: #7dd3fc; font-weight: 600; margin-bottom: 10px; }}
+  .repo-title {{ font-size: 74px; font-weight: 800; line-height: 1.08; margin-bottom: 28px; word-break: break-word; }}
+  .repo-desc {{ font-size: 38px; line-height: 1.45; color: #cbd5e1; margin-bottom: 42px; }}
+  .terminal-box {{
+    background: #05070c; border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 20px; padding: 28px 32px;
+    font-family: monospace; font-size: 25px; line-height: 1.6;
+    margin-bottom: 38px; overflow: hidden;
+  }}
+  .prompt {{ color: #4ade80; margin-right: 10px; }}
+  .dim {{ color: #64748b; }}
+  .progress-track {{
+    width: 100%; height: 10px; border-radius: 999px;
+    background: rgba(255,255,255,0.1); overflow: hidden;
+  }}
+  .progress-fill {{
+    width: 100%; height: 100%; background: linear-gradient(90deg, #38bdf8, #FFE84D);
+    transform-origin: left center;
+  }}
+  .subtitle {{
+    position: absolute;
+    left: 70px; right: 70px; bottom: 380px;
+    text-align: center;
+    pointer-events: none;
+  }}
+  .subtitle span {{
+    display: inline-block;
+    font-size: 72px; font-weight: 800; line-height: 1.18;
+    color: #FFE84D;
+    text-shadow: -4px -4px 0 #000, 4px -4px 0 #000, -4px 4px 0 #000, 4px 4px 0 #000, 0 8px 24px rgba(0,0,0,0.85);
+  }}
+</style>
+</head>
+<body>
+  <div id="root" data-composition-id="insta-reel" data-width="1080" data-height="1920" data-fps="30" data-duration="{total_dur}">
+    <div class="grid-bg"></div>
+
+    <div id="intro" class="scene" data-start="0" data-duration="{intro_dur}" data-track-index="1">
+      <div class="hook-pill">GitHub Trending &bull; Today</div>
+      <h1 class="hook-title">3 Python Repos<br/><span>Blowing Up</span> Right Now</h1>
+      <div class="chips">{repo_chips_html}</div>
+    </div>
+
+    {"".join(scroll_scenes_html)}
+    {"".join(card_scenes_html)}
+
+    <div id="outro" class="scene" data-start="{outro_start}" data-duration="{outro_dur}" data-track-index="1">
+      <div class="hook-pill">Daily Open-Source Drops</div>
+      <h1 class="hook-title">Follow For<br/><span>More Repos</span></h1>
+    </div>
+
+    {subs_html}
+
+    <audio id="voiceover" data-start="0" data-duration="{total_dur}" data-track-index="0" src="assets/voiceover.wav"></audio>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {{}};
+    if (window.gsap) {{
+      (() => {{
+        const tl = gsap.timeline({{ paused: true }});
+        tl.fromTo("#intro .hook-title", {{ y: 40, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }});
+        tl.fromTo("#intro .chip", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4, stagger: 0.12, ease: "power2.out" }}, 0.25);
+        window.__timelines["intro"] = tl;
+      }})();
+      {"".join(scroll_js_lines)}
+      {"".join(card_js_lines)}
+    }}
+  </script>
+</body>
+</html>'''
+
+    with open(os.path.join(hf_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(html_content)
+    return hf_dir
 
 def assemble_video():
-    print("[5] Rendering Video...")
+    print("[5] Rendering Video with HyperFrames...")
     with open(REPOS_FILE, "r") as f:
         repos = json.load(f)
 
-    audio = AudioFileClip(OUTPUT_AUDIO)
-    n_repos = len(repos)
-    fade_dur = 0.35
-    # Account for crossfade overlap so total duration matches audio.duration
-    time_per_image = (audio.duration + fade_dur * max(0, n_repos - 1)) / n_repos
+    audio_info = sf.info(OUTPUT_AUDIO)
+    total_dur = round(audio_info.duration, 2)
+    cues = _parse_srt(OUTPUT_SRT)
+    hf_dir = _build_hyperframes_project(repos, cues, total_dur)
 
-    bg_clips = []
-    badge_clips = []
-    for i, repo in enumerate(repos):
-        img = f"repo_{i}.png"
-        # Smooth vertical scroll/pan across the 1080x2400 capture inside 1080x1920 frame
-        scroll_clip = (
-            ImageClip(img)
-            .set_duration(time_per_image)
-            .set_position(lambda t, d=time_per_image: ('center', int(-480 * (t / max(d, 0.01)))))
-        )
-        framed = CompositeVideoClip([scroll_clip], size=(1080, 1920)).set_duration(time_per_image)
-        if i > 0:
-            framed = framed.crossfadein(fade_dur)
-        bg_clips.append(framed)
-
-        # Repo title pill in upper safe zone
-        seg_start = i * (time_per_image - fade_dur)
-        seg_dur = time_per_image if i == n_repos - 1 else (time_per_image - fade_dur)
-        badge = (
-            TextClip(
-                f" {i + 1}/{n_repos}  {repo['name']} ",
-                fontsize=44,
-                color='white',
-                font='Liberation-Sans-Bold',
-                bg_color='rgba(20, 20, 28, 0.85)',
-                method='label'
-            )
-            .set_start(seg_start)
-            .set_duration(seg_dur)
-            .set_position(('center', 170))
-        )
-        badge_clips.append(badge)
-
-    base_video = concatenate_videoclips(bg_clips, method="compose", padding=-fade_dur).set_audio(audio)
-    vignette = ImageClip(_make_vignette_overlay(), ismask=False).set_duration(audio.duration)
-
-    with open(OUTPUT_SRT, 'r', encoding='utf-8') as f:
-        blocks = [b for b in f.read().strip().split('\n\n') if b.strip()]
-
-    subtitle_clips = []
-    for block in blocks:
-        lines = block.split('\n')
-        if len(lines) >= 3:
-            start_str, end_str = lines[1].split(' --> ')
-            def to_sec(t_str):
-                h, m, s_ms = t_str.split(':')
-                return int(h)*3600 + int(m)*60 + int(s_ms.split(',')[0]) + int(s_ms.split(',')[1])/1000.0
-
-            txt_clip = TextClip(
-                " ".join(lines[2:]),
-                fontsize=80,
-                color='#FFE84D',
-                font='Liberation-Sans-Bold',
-                stroke_color='black',
-                stroke_width=5,
-                method='caption',
-                size=(940, None),
-                align='center'
-            )
-            txt_clip = (
-                txt_clip
-                .set_start(to_sec(start_str))
-                .set_end(to_sec(end_str))
-                .set_position(('center', 1240))
-            )
-            subtitle_clips.append(txt_clip)
-
-    final_video = CompositeVideoClip([base_video, vignette] + badge_clips + subtitle_clips, size=(1080, 1920))
-    final_video = final_video.set_duration(audio.duration)
-
-    final_video.write_videofile(
-        OUTPUT_VIDEO,
-        fps=30,
-        codec="libx264",
-        audio_codec="aac",
-        audio_fps=44100,
-        audio_bitrate="192k",
-        ffmpeg_params=["-pix_fmt", "yuv420p", "-profile:v", "main"]
+    out_path = os.path.abspath(OUTPUT_VIDEO)
+    subprocess.run(
+        ["npx", "--yes", "hyperframes", "render", "--output", out_path, "--fps", "30"],
+        cwd=hf_dir,
+        check=True,
     )
-    print("✅ Video rendered.")
+    print("✅ Video rendered with HyperFrames.")
 
 def publish_video():
     print("[6] Publishing to Instagram...")
