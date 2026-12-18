@@ -17,6 +17,14 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Setup Node.js (for HyperFrames)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install HyperFrames CLI
+        run: npm install -g hyperframes
+
       - name: Install System Utilities (FFmpeg, Charm VHS & Fonts)
         run: |
           sudo mkdir -p /etc/apt/keyrings

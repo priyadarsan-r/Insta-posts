@@ -1,8 +1,10 @@
 import os
 import re
 import sys
+import html
 import json
 import time
+import shutil
 import asyncio
 import subprocess
 import warnings
@@ -32,6 +34,7 @@ STORYBOARD_FILE = "storyboard.json"
 TIMINGS_FILE = "timings.json"
 FULL_VOICE_FILE = "full_voice.mp3"
 OUTPUT_ASS = "subtitles.ass"
+HF_RAW_VIDEO = "hf_raw.mp4"
 OUTPUT_VIDEO = "final_reel.mp4"
 
 
@@ -42,16 +45,25 @@ class Beat(BaseModel):
     badge_text: str = Field(
         description="Short uppercase banner label (2-4 words), e.g. 'STOP DOING THIS', 'THE OLD WAY', 'WITH UV'."
     )
-    terminal_commands: list[str] = Field(
-        description="2 to 5 concise shell or code lines (<52 chars each) to type in the terminal for this beat."
+    visual_bullets: list[str] = Field(
+        description="2 to 3 concise on-screen visual callouts (<38 chars each) for animated graphics."
+    )
+    code_or_commands: list[str] = Field(
+        description="2 to 5 concise Python code lines or CLI commands (<52 chars each) for this beat."
     )
 
 
 class Storyboard(BaseModel):
     repo_name: str = Field(description="Exact owner/repo name selected from the input list.")
+    is_cli_tool: bool = Field(
+        description="True ONLY if the repo is primarily used as a terminal CLI tool; False if it is a Python library, SDK, framework, UI, or AI agent."
+    )
     hook: Beat = Field(description="0-3s sharp pain-point opener (no 'Hey guys', ~6-10 words).")
     before: Beat = Field(description="3-12s messy, slow, or boilerplate way of doing things (~20-28 words).")
     after: Beat = Field(description="12-25s clean 1-to-2 line solution using the GitHub repo (~25-35 words).")
+    outro: Beat = Field(
+        description="25-29s outro naming the GitHub repo clearly and ending with 'Follow tech nuggetz for interesting updates.'"
+    )
 
 
 def _gemini_with_retry(client, contents, config=None):
@@ -103,25 +115,28 @@ def generate_script():
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     raw_prompt = (
-        "Pick the single best developer tool from these trending Python GitHub repos for a 25-second "
-        "Before-vs-After terminal demo Reel. Write a raw fast-paced spoken script with NO visual directions, "
+        "Pick the single best developer repo from these trending Python GitHub repos for a ~28-second "
+        "Before-vs-After Reel. Write a raw fast-paced spoken script with NO visual directions, "
         "NO markdown, NO emojis, and NEVER start with 'Hey guys'.\n"
         "Structure:\n"
         "- Hook (0-3s): sharp pain-point opener.\n"
         "- Before (3-12s): the messy, slow, or boilerplate way devs currently do it.\n"
         "- After (12-25s): the clean 1-to-2 line solution using the GitHub repo.\n"
+        "- Outro (25-29s): mention the repo name clearly on GitHub and end with 'Follow tech nuggetz for interesting updates.'\n"
         f"Repos:\n{json.dumps(repos, indent=2)}"
     )
     raw_resp = _gemini_with_retry(client, raw_prompt)
     raw_script = raw_resp.text.replace("*", "").replace("#", "").strip()
 
     storyboard_prompt = (
-        "Convert this raw script into a strict 3-beat JSON storyboard for a Before-vs-After coding Reel.\n"
+        "Convert this raw script into a strict 4-beat JSON storyboard for a Before-vs-After coding Reel.\n"
         "Rules:\n"
+        "- Set is_cli_tool=true ONLY if the repo is primarily invoked as a CLI command; set is_cli_tool=false for Python libraries, SDKs, frameworks, or AI agents.\n"
         "- Hook (0-3s): sharp pain-point opener, no 'Hey guys'.\n"
-        "- Before (3-12s): messy/slow/boilerplate workflow; terminal_commands must show long boilerplate or slow steps.\n"
-        "- After (12-25s): clean 1-2 line solution using the repo; terminal_commands must show the clean command/code.\n"
-        "- Keep each terminal command under 52 characters so it fits a 1080x1920 vertical terminal cleanly.\n"
+        "- Before (3-12s): messy/slow/boilerplate workflow; code_or_commands must show long boilerplate or slow steps.\n"
+        "- After (12-25s): clean 1-2 line solution using the repo; code_or_commands must show clean Python code or CLI command.\n"
+        "- Outro (25-29s): mention the repo name clearly and end the voiceover with 'Follow tech nuggetz for interesting updates.'\n"
+        "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
         f"Available repos:\n{json.dumps(repos, indent=2)}\n\n"
         f"Raw script:\n{raw_script}"
@@ -137,6 +152,11 @@ def generate_script():
     )
 
     storyboard = Storyboard.model_validate_json(sb_resp.text).model_dump()
+    outro_vo = storyboard["outro"]["voiceover"].strip()
+    if "tech nuggetz" not in outro_vo.lower():
+        repo_short = storyboard["repo_name"].split("/")[-1].replace("-", " ").replace("_", " ")
+        storyboard["outro"]["voiceover"] = f"Check out {repo_short} on GitHub. Follow tech nuggetz for interesting updates."
+
     with open(STORYBOARD_FILE, "w", encoding="utf-8") as f:
         json.dump(storyboard, f, indent=2)
 
@@ -144,11 +164,12 @@ def generate_script():
         storyboard["hook"]["voiceover"].strip(),
         storyboard["before"]["voiceover"].strip(),
         storyboard["after"]["voiceover"].strip(),
+        storyboard["outro"]["voiceover"].strip(),
     ])
     with open(SCRIPT_FILE, "w", encoding="utf-8") as f:
         f.write(combined_voiceover)
 
-    print(f"✅ Storyboard saved for {storyboard['repo_name']}.")
+    print(f"✅ Storyboard saved for {storyboard['repo_name']} (cli={storyboard['is_cli_tool']}).")
 
 
 def _get_media_duration(path):
@@ -169,6 +190,7 @@ async def _synthesize_beats(storyboard):
         ("hook.mp3", storyboard["hook"]["voiceover"]),
         ("before.mp3", storyboard["before"]["voiceover"]),
         ("after.mp3", storyboard["after"]["voiceover"]),
+        ("outro.mp3", storyboard["outro"]["voiceover"]),
     ]
     for filename, text in beats:
         comm = edge_tts.Communicate(text.strip(), voice=VOICE, rate=VOICE_RATE)
@@ -237,6 +259,7 @@ def generate_audio():
     hook_dur = _get_media_duration("hook.mp3")
     before_dur = _get_media_duration("before.mp3")
     after_dur = _get_media_duration("after.mp3")
+    outro_dur = _get_media_duration("outro.mp3")
 
     subprocess.run(
         [
@@ -244,7 +267,8 @@ def generate_audio():
             "-i", "hook.mp3",
             "-i", "before.mp3",
             "-i", "after.mp3",
-            "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
+            "-i", "outro.mp3",
+            "-filter_complex", "[0:a][1:a][2:a][3:a]concat=n=4:v=0:a=1[a]",
             "-map", "[a]",
             "-c:a", "libmp3lame",
             "-q:a", "2",
@@ -258,7 +282,9 @@ def generate_audio():
         "hook": round(hook_dur, 3),
         "before": round(before_dur, 3),
         "after": round(after_dur, 3),
+        "outro": round(outro_dur, 3),
         "switch_time": round(hook_dur + before_dur, 3),
+        "outro_start": round(hook_dur + before_dur + after_dur, 3),
         "total": round(total_dur, 3),
     }
     with open(TIMINGS_FILE, "w", encoding="utf-8") as f:
@@ -282,7 +308,7 @@ def generate_audio():
 
 
 def _format_vhs_type(cmd):
-    clean = cmd.replace("\r", " ").replace("\n", " ").strip()[:54]
+    clean = cmd.replace("\r", " ").replace("\n", " ").strip()[:50]
     if "`" not in clean:
         return f"Type `{clean}`"
     if '"' not in clean:
@@ -295,10 +321,10 @@ def _write_vhs_tape(tape_path, output_mp4, theme_json, typing_ms, prompt_str, co
     lines = [
         f"Output {output_mp4}",
         'Set Shell "bash"',
-        "Set Width 1080",
-        "Set Height 1920",
-        "Set FontSize 26",
-        "Set Padding 64",
+        "Set Width 920",
+        "Set Height 680",
+        "Set FontSize 24",
+        "Set Padding 32",
         "Set Margin 0",
         f"Set TypingSpeed {typing_ms}ms",
         f"Set Theme {json.dumps(theme_json)}",
@@ -308,230 +334,408 @@ def _write_vhs_tape(tape_path, output_mp4, theme_json, typing_ms, prompt_str, co
         "Enter",
         "Type `command_not_found_handle() { return 0; }`",
         "Enter",
-        "Type `clear && printf '\\n\\n\\n\\n\\n\\n'`",
+        "Type `clear`",
         "Enter",
-        "Sleep 300ms",
-        "Show",
         "Sleep 250ms",
+        "Show",
+        "Sleep 200ms",
     ]
     for cmd in commands:
         if not cmd.strip():
             continue
         lines.append(_format_vhs_type(cmd))
-        lines.append("Sleep 250ms")
+        lines.append("Sleep 200ms")
         lines.append("Enter")
-        lines.append("Sleep 500ms")
+        lines.append("Sleep 420ms")
 
-    lines.append("Sleep 1200ms")
+    lines.append("Sleep 900ms")
     with open(tape_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 
+def _capture_github_screen(repo_name, out_path="repo_screen.png"):
+    url = f"https://github.com/{repo_name}"
+    chrome_bin = (
+        shutil.which("google-chrome")
+        or shutil.which("chromium")
+        or shutil.which("chromium-browser")
+    )
+    if chrome_bin:
+        try:
+            subprocess.run(
+                [
+                    chrome_bin,
+                    "--headless=new",
+                    "--no-sandbox",
+                    "--disable-gpu",
+                    "--force-dark-mode",
+                    "--hide-scrollbars",
+                    "--window-size=1080,1920",
+                    "--virtual-time-budget=5000",
+                    f"--screenshot={os.path.abspath(out_path)}",
+                    url,
+                ],
+                check=True,
+                timeout=45,
+            )
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
+                print(f"    Captured real GitHub screen for {repo_name}.")
+                return
+        except Exception as e:
+            print(f"    Chrome screenshot fallback triggered: {e}")
+
+    img = Image.new("RGB", (1080, 1920), (13, 17, 23))
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default()
+    draw.text((120, 620), f"github.com/{repo_name}", font=font, fill=(125, 211, 252))
+    draw.text((120, 680), "Follow tech nuggetz for interesting updates", font=font, fill=(226, 232, 240))
+    img.save(out_path)
+
+
 async def capture_visuals():
-    print("[4] Auto-rendering Before & After terminal clips with Charm VHS...")
+    print("[4] Capturing visuals (GitHub screen + Charm VHS when CLI)...")
     with open(STORYBOARD_FILE, "r", encoding="utf-8") as f:
         storyboard = json.load(f)
 
-    # Harsh/muted dark theme for Before
-    before_theme = {
-        "name": "MutedBefore",
-        "black": "#1c1917",
-        "red": "#dc2626",
-        "green": "#65a30d",
-        "yellow": "#ca8a04",
-        "blue": "#57534e",
-        "magenta": "#a8a29e",
-        "cyan": "#78716c",
-        "white": "#d6d3d1",
-        "brightBlack": "#44403c",
-        "brightRed": "#ef4444",
-        "brightGreen": "#84cc16",
-        "brightYellow": "#eab308",
-        "brightBlue": "#a8a29e",
-        "brightMagenta": "#d6d3d1",
-        "brightCyan": "#a8a29e",
-        "brightWhite": "#f5f5f4",
-        "background": "#181512",
-        "foreground": "#d6d3d1",
-        "selection": "#44403c",
-        "cursor": "#ef4444",
-    }
+    if storyboard.get("is_cli_tool", False):
+        before_theme = {
+            "name": "MutedBefore",
+            "black": "#1c1917", "red": "#dc2626", "green": "#65a30d", "yellow": "#ca8a04",
+            "blue": "#57534e", "magenta": "#a8a29e", "cyan": "#78716c", "white": "#d6d3d1",
+            "brightBlack": "#44403c", "brightRed": "#ef4444", "brightGreen": "#84cc16", "brightYellow": "#eab308",
+            "brightBlue": "#a8a29e", "brightMagenta": "#d6d3d1", "brightCyan": "#a8a29e", "brightWhite": "#f5f5f4",
+            "background": "#181512", "foreground": "#d6d3d1", "selection": "#44403c", "cursor": "#ef4444",
+        }
+        after_theme = {
+            "name": "CatppuccinMocha",
+            "black": "#45475a", "red": "#f38ba8", "green": "#a6e3a1", "yellow": "#f9e2af",
+            "blue": "#89b4fa", "magenta": "#cba6f7", "cyan": "#94e2d5", "white": "#bac2de",
+            "brightBlack": "#585b70", "brightRed": "#f38ba8", "brightGreen": "#a6e3a1", "brightYellow": "#f9e2af",
+            "brightBlue": "#89b4fa", "brightMagenta": "#cba6f7", "brightCyan": "#94e2d5", "brightWhite": "#a6adc8",
+            "background": "#1e1e2e", "foreground": "#cdd6f4", "selection": "#585b70", "cursor": "#a6e3a1",
+        }
+        _write_vhs_tape("before.tape", "before.mp4", before_theme, 65, "legacy$ ", storyboard["before"]["code_or_commands"])
+        _write_vhs_tape("after.tape", "after.mp4", after_theme, 28, "dev> ", storyboard["after"]["code_or_commands"])
+        subprocess.run(["vhs", "before.tape"], check=True)
+        subprocess.run(["vhs", "after.tape"], check=True)
+    else:
+        print("    Non-CLI repo detected: using HyperFrames motion-graphics & code cards instead of bash CLI.")
 
-    # Crisp Catppuccin Mocha theme for After
-    after_theme = {
-        "name": "CatppuccinMocha",
-        "black": "#45475a",
-        "red": "#f38ba8",
-        "green": "#a6e3a1",
-        "yellow": "#f9e2af",
-        "blue": "#89b4fa",
-        "magenta": "#cba6f7",
-        "cyan": "#94e2d5",
-        "white": "#bac2de",
-        "brightBlack": "#585b70",
-        "brightRed": "#f38ba8",
-        "brightGreen": "#a6e3a1",
-        "brightYellow": "#f9e2af",
-        "brightBlue": "#89b4fa",
-        "brightMagenta": "#cba6f7",
-        "brightCyan": "#94e2d5",
-        "brightWhite": "#a6adc8",
-        "background": "#1e1e2e",
-        "foreground": "#cdd6f4",
-        "selection": "#585b70",
-        "cursor": "#a6e3a1",
-    }
-
-    _write_vhs_tape(
-        "before.tape",
-        "before.mp4",
-        before_theme,
-        typing_ms=65,
-        prompt_str="legacy$ ",
-        commands=storyboard["before"]["terminal_commands"],
-    )
-    _write_vhs_tape(
-        "after.tape",
-        "after.mp4",
-        after_theme,
-        typing_ms=28,
-        prompt_str="dev> ",
-        commands=storyboard["after"]["terminal_commands"],
-    )
-
-    subprocess.run(["vhs", "before.tape"], check=True)
-    subprocess.run(["vhs", "after.tape"], check=True)
-    print("✅ Rendered before.mp4 and after.mp4 via Charm VHS.")
+    _capture_github_screen(storyboard["repo_name"], "repo_screen.png")
+    print("✅ Visual assets captured.")
 
 
-def _load_font(size, mono=False):
-    candidates = (
+def _fit_video_duration(src_mp4, dst_mp4, target_dur):
+    actual = max(0.5, _get_media_duration(src_mp4))
+    scale = target_dur / actual
+    subprocess.run(
         [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-            "C:/Windows/Fonts/consolab.ttf",
-        ]
-        if mono
-        else [
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "C:/Windows/Fonts/arialbd.ttf",
-        ]
+            "ffmpeg", "-y", "-i", src_mp4,
+            "-vf", f"fps=30,setpts={scale:.6f}*PTS,tpad=stop_mode=clone:stop_duration=2,trim=duration={target_dur:.3f},setpts=PTS-STARTPTS",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30", dst_mp4,
+        ],
+        check=True,
     )
-    for path in candidates:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
 
 
 def _clean_badge_label(text):
-    # Strip emoji codepoints so Pillow/Liberation fonts never draw missing-glyph boxes;
-    # vector icons are drawn directly in Pillow.
     cleaned = re.sub(r"[^\x20-\x7E]", "", text).strip()
     return cleaned or "SPOTLIGHT"
 
 
-def _create_banner_overlay(path, text, bg_rgb, icon_kind):
-    img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    font = _load_font(44)
-    label = _clean_badge_label(text).upper()
+def _build_hyperframes_project(storyboard, timings, final_dur):
+    hf_dir = os.path.abspath("hf_project")
+    assets_dir = os.path.join(hf_dir, "assets")
+    if os.path.exists(hf_dir):
+        shutil.rmtree(hf_dir)
+    os.makedirs(assets_dir, exist_ok=True)
 
-    bbox = draw.textbbox((0, 0), label, font=font)
-    text_w = bbox[2] - bbox[0]
-    text_h = bbox[3] - bbox[1]
+    shutil.copy2("repo_screen.png", os.path.join(assets_dir, "repo_screen.png"))
 
-    icon_space = 54 if icon_kind in ("cross", "check") else 0
-    pill_w = min(960, text_w + icon_space + 96)
-    pill_h = 104
-    x0 = (1080 - pill_w) // 2
-    y0 = 120
-    x1 = x0 + pill_w
-    y1 = y0 + pill_h
+    hook_dur = timings["hook"]
+    before_dur = timings["before"]
+    after_dur = timings["after"]
+    outro_dur = round(timings["outro"] + 0.7, 3)
 
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=52, fill=(*bg_rgb, 240), outline=(255, 255, 255, 70), width=3)
+    before_start = round(hook_dur, 3)
+    after_start = round(hook_dur + before_dur, 3)
+    outro_start = round(hook_dur + before_dur + after_dur, 3)
 
-    cx = x0 + 54
-    cy = y0 + pill_h // 2
-    if icon_kind == "cross":
-        r = 16
-        draw.line([(cx - r, cy - r), (cx + r, cy + r)], fill=(255, 255, 255, 255), width=8)
-        draw.line([(cx + r, cy - r), (cx - r, cy + r)], fill=(255, 255, 255, 255), width=8)
-    elif icon_kind == "check":
-        draw.line([(cx - 18, cy + 2), (cx - 4, cy + 16), (cx + 20, cy - 14)], fill=(255, 255, 255, 255), width=8)
-
-    text_x = x0 + 48 + icon_space + (pill_w - 96 - icon_space - text_w) // 2
-    text_y = y0 + (pill_h - text_h) // 2 - 4
-    draw.text((text_x, text_y), label, font=font, fill=(255, 255, 255, 255))
-    img.save(path)
-
-
-def _create_hook_card(path, storyboard):
-    img = Image.new("RGB", (1080, 1920), (13, 17, 23))
-    draw = ImageDraw.Draw(img)
-
-    # Subtle grid lines
-    for gx in range(0, 1080, 72):
-        draw.line([(gx, 0), (gx, 1920)], fill=(24, 30, 42), width=1)
-    for gy in range(0, 1920, 72):
-        draw.line([(0, gy), (1080, gy)], fill=(24, 30, 42), width=1)
-
-    title_font = _load_font(68)
-    sub_font = _load_font(36)
-    mono_font = _load_font(28, mono=True)
+    is_cli = bool(storyboard.get("is_cli_tool", False) and os.path.exists("before.mp4") and os.path.exists("after.mp4"))
+    if is_cli:
+        _fit_video_duration("before.mp4", os.path.join(assets_dir, "before_fit.mp4"), before_dur)
+        _fit_video_duration("after.mp4", os.path.join(assets_dir, "after_fit.mp4"), after_dur)
 
     repo_name = storyboard["repo_name"]
-    hook_text = storyboard["hook"]["voiceover"]
+    short_repo = repo_name.split("/")[-1].upper()
+    hook_badge = html.escape(_clean_badge_label(storyboard["hook"]["badge_text"]).upper())
+    before_badge = html.escape(_clean_badge_label(storyboard["before"]["badge_text"] or "THE OLD WAY").upper())
+    after_badge = html.escape(f"WITH {short_repo}")
 
-    # Word-wrap hook headline
-    words = hook_text.split()
-    wrapped, cur = [], ""
-    for w in words:
-        test = (cur + " " + w).strip()
-        if draw.textbbox((0, 0), test, font=title_font)[2] <= 920:
-            cur = test
-        else:
-            wrapped.append(cur)
-            cur = w
-    if cur:
-        wrapped.append(cur)
+    def _bullets_html(items, cls):
+        return "".join(f'<div class="bullet {cls}"><span></span>{html.escape(b)}</div>' for b in items[:3])
 
-    y = 460
-    for line in wrapped[:5]:
-        lw = draw.textbbox((0, 0), line, font=title_font)[2]
-        draw.text(((1080 - lw) // 2, y), line, font=title_font, fill=(248, 250, 252))
-        y += 88
+    def _code_lines_html(lines):
+        return "".join(f'<div class="code-line">{html.escape(l)}</div>' for l in lines[:5])
 
-    # Repo badge below headline
-    repo_label = f"github.com/{repo_name}"
-    rw = draw.textbbox((0, 0), repo_label, font=sub_font)[2]
-    rx0 = (1080 - rw - 64) // 2
-    ry0 = y + 40
-    draw.rounded_rectangle([rx0, ry0, rx0 + rw + 64, ry0 + 74], radius=37, fill=(30, 41, 59), outline=(56, 189, 248), width=3)
-    draw.text((rx0 + 32, ry0 + 16), repo_label, font=sub_font, fill=(125, 211, 252))
+    if is_cli:
+        before_center_html = f'''
+        <div class="media-card red-border" id="before-panel">
+            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">legacy-workflow.sh</span></div>
+            <video id="before-vid" data-start="{before_start}" data-duration="{before_dur}" data-track-index="2" src="assets/before_fit.mp4" muted playsinline></video>
+        </div>'''
+        after_center_html = f'''
+        <div class="media-card green-border" id="after-panel">
+            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">{html.escape(short_repo.lower())}-demo</span></div>
+            <video id="after-vid" data-start="{after_start}" data-duration="{after_dur}" data-track-index="2" src="assets/after_fit.mp4" muted playsinline></video>
+        </div>'''
+    else:
+        before_center_html = f'''
+        <div class="graphic-panel red-border" id="before-panel">
+            <div class="flow-diagram">
+                <div class="flow-node warn">Manual Setup</div>
+                <div class="flow-arrow">&rarr;</div>
+                <div class="flow-node warn">Boilerplate</div>
+                <div class="flow-arrow">&rarr;</div>
+                <div class="flow-node fail">Fragile Glue</div>
+            </div>
+            <div class="code-card bad-code">
+                <div class="code-head">old_approach.py &bull; slow &amp; verbose</div>
+                {_code_lines_html(storyboard["before"]["code_or_commands"])}
+            </div>
+        </div>'''
+        after_center_html = f'''
+        <div class="graphic-panel green-border" id="after-panel">
+            <div class="flow-diagram">
+                <div class="flow-node clean">Your Input</div>
+                <div class="flow-arrow ok">&rarr;</div>
+                <div class="flow-node core">{html.escape(short_repo)}</div>
+                <div class="flow-arrow ok">&rarr;</div>
+                <div class="flow-node done">Done</div>
+            </div>
+            <div class="code-card good-code">
+                <div class="code-head">with_{html.escape(short_repo.lower().replace('-', '_'))}.py &bull; clean &amp; fast</div>
+                {_code_lines_html(storyboard["after"]["code_or_commands"])}
+            </div>
+        </div>'''
 
-    # Mini terminal preview box
-    box_y0 = ry0 + 130
-    draw.rounded_rectangle([90, box_y0, 990, box_y0 + 260], radius=24, fill=(17, 24, 39), outline=(55, 65, 81), width=2)
-    ty = box_y0 + 40
-    for cmd in storyboard["hook"]["terminal_commands"][:3]:
-        draw.text((130, ty), f"$ {cmd[:46]}", font=mono_font, fill=(166, 227, 161))
-        ty += 60
+    html_content = f'''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Tech Nuggetz Reel</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    background: #07090f;
+    color: #f8fafc;
+    font-family: "Liberation Sans", system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+  }}
+  #root {{
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    background: radial-gradient(circle at 20% 18%, rgba(56, 189, 248, 0.18), transparent 45%),
+                radial-gradient(circle at 80% 82%, rgba(168, 85, 247, 0.18), transparent 45%),
+                #07090f;
+    overflow: hidden;
+  }}
+  .grid-bg {{
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }}
+  .scene {{
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; padding: 110px 64px 440px;
+  }}
+  .banner {{
+    display: inline-flex; align-items: center; gap: 16px;
+    padding: 22px 46px; border-radius: 999px;
+    font-size: 40px; font-weight: 800; letter-spacing: 2px;
+    border: 3px solid rgba(255,255,255,0.22);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+    margin-bottom: 48px;
+  }}
+  .banner-blue {{ background: #1e40af; color: #fff; }}
+  .banner-red {{ background: #dc2626; color: #fff; }}
+  .banner-green {{ background: #16a34a; color: #fff; }}
+  .banner-dark {{ background: rgba(15,23,42,0.92); color: #7dd3fc; border-color: #38bdf8; }}
+  .hook-wrap {{
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+  }}
+  .hook-title {{
+    font-size: 74px; font-weight: 800; line-height: 1.12;
+    letter-spacing: -1.5px; margin-bottom: 42px; max-width: 920px;
+  }}
+  .repo-chip {{
+    background: rgba(30, 41, 59, 0.9);
+    border: 2px solid #38bdf8;
+    color: #7dd3fc; font-size: 34px; font-weight: 700;
+    padding: 16px 36px; border-radius: 999px; margin-bottom: 36px;
+  }}
+  .spark-svg {{ width: 110px; height: 110px; margin-bottom: 28px; }}
+  .graphic-panel, .media-card {{
+    width: 940px; border-radius: 30px;
+    background: rgba(15, 23, 42, 0.88);
+    padding: 34px; margin-bottom: 36px;
+    box-shadow: 0 28px 70px rgba(0,0,0,0.6);
+  }}
+  .media-card {{ padding: 0; overflow: hidden; }}
+  .media-card video {{ width: 100%; display: block; }}
+  .win-bar {{
+    height: 54px; background: #111827; padding: 0 22px;
+    display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }}
+  .d {{ width: 14px; height: 14px; border-radius: 50%; }}
+  .r {{ background: #ff5f56; }} .y {{ background: #ffbd2e; }} .g {{ background: #27c93f; }}
+  .win-title {{ margin-left: 12px; font-size: 24px; color: #94a3b8; font-family: monospace; }}
+  .red-border {{ border: 3px solid rgba(239, 68, 68, 0.55); }}
+  .green-border {{ border: 3px solid rgba(34, 197, 94, 0.6); }}
+  .flow-diagram {{
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 28px;
+  }}
+  .flow-node {{
+    flex: 1; text-align: center; padding: 20px 12px;
+    border-radius: 18px; font-size: 26px; font-weight: 700;
+  }}
+  .flow-node.warn {{ background: rgba(239,68,68,0.14); border: 2px solid rgba(239,68,68,0.5); color: #fca5a5; }}
+  .flow-node.fail {{ background: rgba(220,38,38,0.28); border: 2px solid #ef4444; color: #fecaca; }}
+  .flow-node.clean {{ background: rgba(56,189,248,0.14); border: 2px solid rgba(56,189,248,0.5); color: #bae6fd; }}
+  .flow-node.core {{ background: rgba(34,197,94,0.22); border: 2px solid #4ade80; color: #bbf7d0; }}
+  .flow-node.done {{ background: rgba(250,204,21,0.18); border: 2px solid #facc15; color: #fef08a; }}
+  .flow-arrow {{ font-size: 34px; font-weight: 800; color: #f87171; }}
+  .flow-arrow.ok {{ color: #4ade80; }}
+  .code-card {{
+    background: #090d16; border-radius: 20px; padding: 28px;
+    border: 1px solid rgba(255,255,255,0.1);
+    font-family: "DejaVu Sans Mono", monospace;
+  }}
+  .code-head {{
+    font-size: 22px; color: #94a3b8; margin-bottom: 18px;
+    padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
+  }}
+  .code-line {{ font-size: 27px; line-height: 1.55; color: #e2e8f0; white-space: pre-wrap; }}
+  .bad-code .code-line {{ color: #fca5a5; }}
+  .good-code .code-line {{ color: #86efac; }}
+  .bullets {{ width: 940px; display: flex; flex-direction: column; gap: 18px; }}
+  .bullet {{
+    display: flex; align-items: center; gap: 18px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 20px 28px; border-radius: 20px;
+    font-size: 32px; font-weight: 600; color: #e2e8f0;
+  }}
+  .bullet span {{ width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; }}
+  .bullet.red span {{ background: #ef4444; box-shadow: 0 0 12px #ef4444; }}
+  .bullet.green span {{ background: #22c55e; box-shadow: 0 0 12px #22c55e; }}
+  .bullet.blue span {{ background: #38bdf8; box-shadow: 0 0 12px #38bdf8; }}
+  .repo-frame {{
+    width: 940px; height: 1120px; border-radius: 30px;
+    border: 3px solid rgba(56, 189, 248, 0.55);
+    overflow: hidden; background: #0d1117;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.75);
+    margin-bottom: 30px;
+  }}
+  .repo-shot {{ width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: center top; }}
+  .cta-pill {{
+    background: #facc15; color: #0f172a;
+    font-size: 38px; font-weight: 800; letter-spacing: 1px;
+    padding: 20px 48px; border-radius: 999px;
+    box-shadow: 0 14px 36px rgba(250, 204, 21, 0.35);
+  }}
+</style>
+</head>
+<body>
+  <div id="root" data-composition-id="tech-nuggetz-reel" data-width="1080" data-height="1920" data-fps="30" data-duration="{final_dur}">
+    <div class="grid-bg"></div>
 
-    img.save(path)
+    <div id="hook" class="scene" data-start="0" data-duration="{hook_dur}" data-track-index="1">
+      <div class="banner banner-blue">{hook_badge}</div>
+      <div class="hook-wrap">
+        <svg class="spark-svg" viewBox="0 0 64 64" fill="none">
+          <circle cx="32" cy="32" r="30" stroke="#38BDF8" stroke-width="3" fill="rgba(56,189,248,0.12)"/>
+          <path d="M35 14L19 35H31L29 50L45 29H33L35 14Z" fill="#FFE84D"/>
+        </svg>
+        <h1 class="hook-title">{html.escape(storyboard["hook"]["voiceover"])}</h1>
+        <div class="repo-chip">github.com/{html.escape(repo_name)}</div>
+        <div class="bullets">{_bullets_html(storyboard["hook"]["visual_bullets"], "blue")}</div>
+      </div>
+    </div>
+
+    <div id="before" class="scene" data-start="{before_start}" data-duration="{before_dur}" data-track-index="1">
+      <div class="banner banner-red">&#10005; {before_badge}</div>
+      {before_center_html}
+      <div class="bullets">{_bullets_html(storyboard["before"]["visual_bullets"], "red")}</div>
+    </div>
+
+    <div id="after" class="scene" data-start="{after_start}" data-duration="{after_dur}" data-track-index="1">
+      <div class="banner banner-green">&#10003; {after_badge}</div>
+      {after_center_html}
+      <div class="bullets">{_bullets_html(storyboard["after"]["visual_bullets"], "green")}</div>
+    </div>
+
+    <div id="outro" class="scene" data-start="{outro_start}" data-duration="{outro_dur}" data-track-index="1">
+      <div class="banner banner-dark">GITHUB.COM/{html.escape(repo_name.upper())}</div>
+      <div class="repo-frame">
+        <img id="repo-shot-img" class="repo-shot" src="assets/repo_screen.png" alt="{html.escape(repo_name)}" />
+      </div>
+      <div class="cta-pill" id="cta-pill">FOLLOW TECH NUGGETZ</div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {{}};
+    if (window.gsap) {{
+      (() => {{
+        const tl = gsap.timeline({{ paused: true }});
+        tl.fromTo("#hook .hook-title", {{ y: 36, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }});
+        tl.fromTo("#hook .bullet", {{ y: 20, opacity: 0 }}, {{ y: 0, opacity: 1, stagger: 0.12, duration: 0.35 }}, 0.25);
+        window.__timelines["hook"] = tl;
+      }})();
+      (() => {{
+        const tl = gsap.timeline({{ paused: true }});
+        tl.fromTo("#before-panel", {{ y: 40, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }});
+        tl.fromTo("#before .bullet", {{ x: -24, opacity: 0 }}, {{ x: 0, opacity: 1, stagger: 0.18, duration: 0.35 }}, 0.25);
+        window.__timelines["before"] = tl;
+      }})();
+      (() => {{
+        const tl = gsap.timeline({{ paused: true }});
+        tl.fromTo("#after-panel", {{ scale: 0.94, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.45, ease: "power3.out" }});
+        tl.fromTo("#after .bullet", {{ x: -24, opacity: 0 }}, {{ x: 0, opacity: 1, stagger: 0.18, duration: 0.35 }}, 0.25);
+        window.__timelines["after"] = tl;
+      }})();
+      (() => {{
+        const tl = gsap.timeline({{ paused: true }});
+        tl.fromTo("#repo-shot-img", {{ scale: 1.0 }}, {{ scale: 1.07, duration: {outro_dur}, ease: "none" }}, 0);
+        tl.fromTo("#cta-pill", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4, ease: "back.out(1.6)" }}, 0.2);
+        window.__timelines["outro"] = tl;
+      }})();
+    }}
+  </script>
+</body>
+</html>'''
+
+    with open(os.path.join(hf_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(html_content)
+    return hf_dir
 
 
 def _synthesize_sfx_and_lofi(total_dur):
     sr = 44100
-
-    # 1. Subtle stereo whoosh SFX (0.45s) for Before -> After cut
     if not os.path.exists("whoosh.wav"):
         rng = np.random.default_rng(42)
         n_w = int(0.45 * sr)
         t = np.linspace(0, 0.45, n_w, endpoint=False)
         env = np.sin(np.pi * t / 0.45) ** 1.6
         noise = rng.standard_normal(n_w)
-        # Simple moving-average smoothing to shape warm whoosh air
         win = 18
         smooth = np.convolve(noise, np.ones(win) / win, mode="same")
         carrier = np.sin(2 * np.pi * (160 + 620 * np.sin(np.pi * t / 0.45)) * t) * 0.15
@@ -539,16 +743,15 @@ def _synthesize_sfx_and_lofi(total_dur):
         stereo_w = np.stack([mono_w, np.roll(mono_w, 120)], axis=1).astype(np.float32)
         sf.write("whoosh.wav", stereo_w, sr)
 
-    # 2. Warm lo-fi background chord loop matching total_dur + 1s
     if not os.path.exists("lofi_bg.wav"):
         dur = total_dur + 1.0
         n_l = int(dur * sr)
         t = np.linspace(0, dur, n_l, endpoint=False)
         chords = [
-            [261.63, 329.63, 392.00, 493.88],  # Cmaj7
-            [220.00, 261.63, 329.63, 392.00],  # Am7
-            [174.61, 220.00, 261.63, 329.63],  # Fmaj7
-            [196.00, 246.94, 293.66, 349.23],  # G7
+            [261.63, 329.63, 392.00, 493.88],
+            [220.00, 261.63, 329.63, 392.00],
+            [174.61, 220.00, 261.63, 329.63],
+            [196.00, 246.94, 293.66, 349.23],
         ]
         bar_len = 2.4
         signal = np.zeros(n_l, dtype=np.float64)
@@ -559,7 +762,6 @@ def _synthesize_sfx_and_lofi(total_dur):
             chord_wave = sum(0.22 * np.sin(2 * np.pi * f * t) + 0.05 * np.sin(4 * np.pi * f * t) for f in freqs)
             signal += np.where(mask, chord_wave * env, 0.0)
 
-        # Gentle lo-fi tape warmth + subtle pulse
         rng = np.random.default_rng(7)
         crackle = rng.standard_normal(n_l) * 0.004
         left = (signal + crackle) * 0.55
@@ -569,63 +771,45 @@ def _synthesize_sfx_and_lofi(total_dur):
 
 
 def assemble_video():
-    print("[5] Assembling, syncing & polishing final Reel with FFmpeg...")
+    print("[5] Rendering HyperFrames motion graphics & polishing with FFmpeg...")
     with open(STORYBOARD_FILE, "r", encoding="utf-8") as f:
         storyboard = json.load(f)
     with open(TIMINGS_FILE, "r", encoding="utf-8") as f:
         timings = json.load(f)
 
-    hook_dur = timings["hook"]
-    before_dur = timings["before"]
-    after_dur = timings["after"]
-    total_dur = timings["total"]
-    switch_t = round(hook_dur + before_dur, 3)
+    total_voice_dur = timings["total"]
+    tail_pad = 0.7
+    fade_dur = 0.5
+    final_dur = round(total_voice_dur + tail_pad, 3)
+    fade_start = round(max(0.1, final_dur - fade_dur), 3)
+    switch_t = round(timings["hook"] + timings["before"], 3)
 
-    actual_before = max(0.5, _get_media_duration("before.mp4"))
-    actual_after = max(0.5, _get_media_duration("after.mp4"))
-    before_scale = before_dur / actual_before
-    after_scale = after_dur / actual_after
+    hf_dir = _build_hyperframes_project(storyboard, timings, final_dur)
+    hf_raw_abs = os.path.abspath(HF_RAW_VIDEO)
+    subprocess.run(
+        ["npx", "--yes", "hyperframes", "render", "--output", hf_raw_abs, "--fps", "30"],
+        cwd=hf_dir,
+        check=True,
+    )
 
-    short_repo = storyboard["repo_name"].split("/")[-1].upper()
-    _create_hook_card("hook_card.png", storyboard)
-    _create_banner_overlay("banner_hook.png", storyboard["hook"]["badge_text"], (30, 64, 175), "none")
-    _create_banner_overlay("banner_before.png", storyboard["before"]["badge_text"] or "THE OLD WAY", (220, 38, 38), "cross")
-    _create_banner_overlay("banner_after.png", f"WITH {short_repo}", (22, 163, 74), "check")
-    _synthesize_sfx_and_lofi(total_dur)
-
+    _synthesize_sfx_and_lofi(final_dur)
     switch_ms = max(0, int((switch_t - 0.15) * 1000))
     ass_escaped = OUTPUT_ASS.replace("\\", "/").replace(":", "\\:")
 
     filter_complex = (
-        f"[0:v]fps=30,scale=1080:1920,setsar=1,trim=duration={hook_dur:.3f},setpts=PTS-STARTPTS[vhook];"
-        f"[1:v]fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,"
-        f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,"
-        f"setpts={before_scale:.6f}*PTS,tpad=stop_mode=clone:stop_duration=2,"
-        f"trim=duration={before_dur:.3f},setpts=PTS-STARTPTS[vbefore];"
-        f"[2:v]fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,"
-        f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,"
-        f"setpts={after_scale:.6f}*PTS,tpad=stop_mode=clone:stop_duration=2,"
-        f"trim=duration={after_dur:.3f},setpts=PTS-STARTPTS[vafter];"
-        f"[vhook][vbefore][vafter]concat=n=3:v=1:a=0[vbase];"
-        f"[vbase][3:v]overlay=0:0:enable='between(t,0,{hook_dur:.3f})'[vb1];"
-        f"[vb1][4:v]overlay=0:0:enable='between(t,{hook_dur:.3f},{switch_t:.3f})'[vb2];"
-        f"[vb2][5:v]overlay=0:0:enable='gte(t,{switch_t:.3f})'[vb3];"
-        f"[vb3]subtitles={ass_escaped}[vout];"
-        f"[6:a]aresample=44100[avoice];"
-        f"[7:a]aresample=44100,adelay={switch_ms}|{switch_ms},volume=-4dB[awhoosh];"
-        f"[8:a]aresample=44100,volume=-20dB,atrim=duration={total_dur:.3f}[alofi];"
-        f"[avoice][awhoosh][alofi]amix=inputs=3:duration=first:normalize=0[aout]"
+        f"[0:v]fps=30,scale=1080:1920,setsar=1,subtitles={ass_escaped},"
+        f"fade=t=out:st={fade_start:.3f}:d={fade_dur:.2f}[vout];"
+        f"[1:a]aresample=44100,apad=pad_dur={tail_pad + 0.2:.2f}[avoice];"
+        f"[2:a]aresample=44100,adelay={switch_ms}|{switch_ms},volume=-4dB[awhoosh];"
+        f"[3:a]aresample=44100,volume=-20dB,atrim=duration={final_dur:.3f}[alofi];"
+        f"[avoice][awhoosh][alofi]amix=inputs=3:duration=first:normalize=0,"
+        f"atrim=duration={final_dur:.3f},afade=t=out:st={fade_start:.3f}:d={fade_dur:.2f}[aout]"
     )
 
     subprocess.run(
         [
             "ffmpeg", "-y",
-            "-loop", "1", "-t", f"{hook_dur:.3f}", "-i", "hook_card.png",
-            "-i", "before.mp4",
-            "-i", "after.mp4",
-            "-i", "banner_hook.png",
-            "-i", "banner_before.png",
-            "-i", "banner_after.png",
+            "-i", HF_RAW_VIDEO,
             "-i", FULL_VOICE_FILE,
             "-i", "whoosh.wav",
             "-i", "lofi_bg.wav",
@@ -639,7 +823,7 @@ def assemble_video():
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "44100",
-            "-t", f"{total_dur:.3f}",
+            "-t", f"{final_dur:.3f}",
             OUTPUT_VIDEO,
         ],
         check=True,
@@ -654,13 +838,15 @@ def publish_video():
         print("Skipping publish: Missing Instagram secrets.")
         return
 
-    caption = "Trending Repos! 🚀 #github #coding"
+    caption = "Follow Tech Nuggetz for interesting updates! 🚀 #github #python #coding"
     if os.path.exists(STORYBOARD_FILE):
         with open(STORYBOARD_FILE, "r", encoding="utf-8") as f:
             sb = json.load(f)
-        caption = f"Stop doing this the hard way! Check out {sb.get('repo_name', 'this Python repo')} 🚀 #github #python #coding"
+        caption = (
+            f"Stop doing this the hard way! Check out {sb.get('repo_name', 'this Python repo')} 🚀 "
+            "Follow Tech Nuggetz for interesting updates! #github #python #coding"
+        )
 
-    # 1. Upload to a temporary public host to bypass Meta IP blocks
     print("    Uploading to temporary host to get public URL...")
     with open(OUTPUT_VIDEO, "rb") as f:
         upload_req = requests.post(
@@ -674,7 +860,6 @@ def publish_video():
         raise Exception(f"Failed to upload to temp host: {video_url}")
     print(f"    Public Video URL: {video_url}")
 
-    # 2. Tell Instagram to fetch the video from the public URL
     print("    Creating Instagram Container...")
     res = requests.post(
         f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media",
@@ -692,7 +877,6 @@ def publish_video():
 
     container_id = res["id"]
 
-    # 3. Wait for Meta's servers to download and process the video
     print("    Waiting for Meta to process the video...")
     for _ in range(30):
         status_res = requests.get(
@@ -711,7 +895,6 @@ def publish_video():
         print(f"    Status: {status} - Waiting 15s...")
         time.sleep(15)
 
-    # 4. Final Publish (With Retry Logic)
     print("    Executing final publish...")
     for attempt in range(3):
         pub_res = requests.post(
