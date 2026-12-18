@@ -35,7 +35,7 @@ jobs:
           path: |
             venv
             ~/.cache/ms-playwright
-            ~/.cache/huggingface
+            ~/.cache/kokoro
           key: env-cache-${{ runner.os }}-${{ hashFiles('main.py') }}
 
       - name: Install Python Dependencies & Browser
@@ -43,7 +43,7 @@ jobs:
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/pip install requests beautifulsoup4 google-genai "kokoro>=0.9.4" soundfile setuptools-rust openai-whisper playwright "moviepy<2.0.0"
+          venv/bin/pip install requests beautifulsoup4 google-genai kokoro-onnx soundfile setuptools-rust openai-whisper playwright "moviepy<2.0.0"
           venv/bin/playwright install chromium
 
       - name: Install Playwright OS Dependencies

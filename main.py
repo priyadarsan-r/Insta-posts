@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from google import genai
 import numpy as np
 import soundfile as sf
-from kokoro import KPipeline
+from kokoro_onnx import Kokoro
 import whisper
 import warnings
 warnings.filterwarnings("ignore")
@@ -84,19 +84,31 @@ def generate_script():
             else:
                 raise e
 
+def _ensure_kokoro_models():
+    cache_dir = os.path.expanduser("~/.cache/kokoro")
+    os.makedirs(cache_dir, exist_ok=True)
+    model_path = os.path.join(cache_dir, "kokoro-v1.0.onnx")
+    voices_path = os.path.join(cache_dir, "voices-v1.0.bin")
+    base_url = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+    for filename, dest in [("kokoro-v1.0.onnx", model_path), ("voices-v1.0.bin", voices_path)]:
+        if not os.path.exists(dest):
+            print(f"    Downloading {filename}...")
+            with requests.get(f"{base_url}/{filename}", stream=True, timeout=120) as r:
+                r.raise_for_status()
+                with open(dest, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        f.write(chunk)
+    return model_path, voices_path
+
 def generate_audio():
-    print("[3] Synthesizing Human-like Voice (Kokoro-82M) & Subtitles...")
+    print("[3] Synthesizing Human-like Voice (Kokoro-82M ONNX) & Subtitles...")
     with open(SCRIPT_FILE, "r") as f:
         script_text = f.read()
 
-    pipeline = KPipeline(lang_code="a")
-    generator = pipeline(script_text, voice=VOICE, speed=1.06)
-    audio_chunks = [audio for _, _, audio in generator]
-    if not audio_chunks:
-        raise RuntimeError("Kokoro generated no audio chunks.")
-
-    full_audio = np.concatenate(audio_chunks)
-    sf.write(OUTPUT_AUDIO, full_audio, 24000)
+    model_path, voices_path = _ensure_kokoro_models()
+    kokoro = Kokoro(model_path, voices_path)
+    samples, sample_rate = kokoro.create(script_text, voice=VOICE, speed=1.06, lang="en-us")
+    sf.write(OUTPUT_AUDIO, samples, sample_rate)
 
     print("    Transcribing audio to generate exact subtitle timings...")
     model = whisper.load_model("base")
