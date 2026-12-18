@@ -769,30 +769,20 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   <script>
     window.__timelines = window.__timelines || {{}};
     if (window.gsap) {{
-      (() => {{
-        const tl = gsap.timeline({{ paused: true }});
-        tl.fromTo("#hook .hook-title", {{ y: 36, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }});
-        tl.fromTo("#hook .bullet", {{ y: 20, opacity: 0 }}, {{ y: 0, opacity: 1, stagger: 0.12, duration: 0.35 }}, 0.25);
-        window.__timelines["hook"] = tl;
-      }})();
-      (() => {{
-        const tl = gsap.timeline({{ paused: true }});
-        tl.fromTo("#before-panel", {{ y: 40, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }});
-        tl.fromTo("#before .bullet", {{ x: -24, opacity: 0 }}, {{ x: 0, opacity: 1, stagger: 0.18, duration: 0.35 }}, 0.25);
-        window.__timelines["before"] = tl;
-      }})();
-      (() => {{
-        const tl = gsap.timeline({{ paused: true }});
-        tl.fromTo("#after-panel", {{ scale: 0.94, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.45, ease: "power3.out" }});
-        tl.fromTo("#after .bullet", {{ x: -24, opacity: 0 }}, {{ x: 0, opacity: 1, stagger: 0.18, duration: 0.35 }}, 0.25);
-        window.__timelines["after"] = tl;
-      }})();
-      (() => {{
-        const tl = gsap.timeline({{ paused: true }});
-        tl.fromTo("#repo-shot-img", {{ scale: 1.0 }}, {{ scale: 1.07, duration: {outro_dur}, ease: "none" }}, 0);
-        tl.fromTo("#cta-pill", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4, ease: "back.out(1.6)" }}, 0.2);
-        window.__timelines["outro"] = tl;
-      }})();
+      const master = gsap.timeline({{ paused: true }});
+      master.fromTo("#hook .hook-title", {{ y: 36 }}, {{ y: 0, duration: 0.45, ease: "power3.out" }}, 0);
+      master.fromTo("#hook .bullet", {{ y: 20 }}, {{ y: 0, stagger: 0.12, duration: 0.35 }}, 0.25);
+
+      master.fromTo("#before-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {before_start});
+      master.fromTo("#before .bullet", {{ x: -24 }}, {{ x: 0, stagger: 0.18, duration: 0.35, immediateRender: false }}, {before_start} + 0.2);
+
+      master.fromTo("#after-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {after_start});
+      master.fromTo("#after .bullet", {{ x: -24 }}, {{ x: 0, stagger: 0.18, duration: 0.35, immediateRender: false }}, {after_start} + 0.2);
+
+      master.fromTo("#repo-shot-img", {{ scale: 1.0 }}, {{ scale: 1.07, duration: {outro_dur}, ease: "none", immediateRender: false }}, {outro_start});
+      master.fromTo("#cta-pill", {{ y: 24, scale: 0.94 }}, {{ y: 0, scale: 1, duration: 0.4, ease: "back.out(1.6)", immediateRender: false }}, {outro_start} + 0.2);
+
+      window.__timelines["tech-nuggetz-reel"] = master;
     }}
   </script>
 </body>
