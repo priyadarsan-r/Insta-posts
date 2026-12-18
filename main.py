@@ -11,6 +11,8 @@ import warnings
 import requests
 import numpy as np
 import soundfile as sf
+from datetime import datetime, timezone
+import openpyxl
 from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
@@ -28,6 +30,7 @@ IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 
 VOICE = "en-US-AndrewNeural"
 VOICE_RATE = "+10%"
+EXCEL_FILE = "posted_repos.xlsx"
 REPOS_FILE = "repos.json"
 SCRIPT_FILE = "script.txt"
 STORYBOARD_FILE = "storyboard.json"
@@ -86,25 +89,97 @@ def _gemini_with_retry(client, contents, config=None):
                 raise
 
 
-def fetch_repos():
-    print("[1] Fetching trending GitHub repos...")
-    resp = requests.get("https://github.com/trending/python?since=daily", timeout=30)
+def _ensure_excel_and_load_seen(excel_path=EXCEL_FILE):
+    if not os.path.exists(excel_path):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Posted Repos"
+        ws.append(["Repo Name", "URL", "Description", "Posted At (UTC)"])
+        wb.save(excel_path)
+        return set()
+
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    seen = set()
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if row and row[0]:
+            seen.add(str(row[0]).strip().lower())
+    wb.close()
+    return seen
+
+
+def _append_repo_to_excel(repo_name, url="", description="", excel_path=EXCEL_FILE):
+    seen = _ensure_excel_and_load_seen(excel_path)
+    norm = repo_name.strip().lower()
+    if norm in seen:
+        print(f"    {repo_name} already exists in {excel_path}, skipping duplicate append.")
+        return
+    wb = openpyxl.load_workbook(excel_path)
+    ws = wb.active
+    ws.append([
+        repo_name,
+        url or f"https://github.com/{repo_name}",
+        description,
+        datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+    ])
+    wb.save(excel_path)
+    print(f"    Recorded {repo_name} in {excel_path}.")
+
+
+def _scrape_trending_page(url):
+    resp = requests.get(url, timeout=30)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
-    repos = []
-
-    for article in soup.find_all("article", class_="Box-row")[:3]:
+    items = []
+    for article in soup.find_all("article", class_="Box-row"):
         repo_name = article.find("h2", class_="h3").text.strip().replace("\n", "").replace(" ", "")
         desc_p = article.find("p", class_="col-9")
-        repos.append({
+        items.append({
             "name": repo_name,
             "url": f"https://github.com/{repo_name}",
             "description": desc_p.text.strip() if desc_p else "Trending Python repository.",
         })
+    return items
+
+
+def fetch_repos():
+    print("[1] Fetching trending GitHub repos (filtering duplicates from Excel)...")
+    seen = _ensure_excel_and_load_seen()
+    print(f"    Loaded {len(seen)} previously posted repo(s) from {EXCEL_FILE}.")
+
+    trending_urls = [
+        "https://github.com/trending/python?since=daily",
+        "https://github.com/trending/python?since=weekly",
+        "https://github.com/trending/python?since=monthly",
+        "https://github.com/trending?since=daily",
+    ]
+
+    repos = []
+    collected_names = set()
+    first_page_fallback = []
+
+    for url in trending_urls:
+        candidates = _scrape_trending_page(url)
+        if not first_page_fallback:
+            first_page_fallback = candidates[:3]
+        for item in candidates:
+            key = item["name"].strip().lower()
+            if key in seen or key in collected_names:
+                continue
+            repos.append(item)
+            collected_names.add(key)
+            if len(repos) >= 3:
+                break
+        if len(repos) >= 3:
+            break
+
+    if not repos:
+        print("⚠️ All trending repos were already in Excel; falling back to top daily repos.")
+        repos = first_page_fallback
 
     with open(REPOS_FILE, "w", encoding="utf-8") as f:
         json.dump(repos, f, indent=2)
-    print("✅ Saved trending repos to", REPOS_FILE)
+    print(f"✅ Saved {len(repos)} fresh trending repo(s) to {REPOS_FILE}: {[r['name'] for r in repos]}")
 
 
 def generate_script():
@@ -829,6 +904,18 @@ def assemble_video():
         check=True,
     )
     print(f"✅ Final polished Reel rendered: {OUTPUT_VIDEO}")
+
+    repo_name = storyboard["repo_name"]
+    repo_url = f"https://github.com/{repo_name}"
+    repo_desc = ""
+    if os.path.exists(REPOS_FILE):
+        with open(REPOS_FILE, "r", encoding="utf-8") as f:
+            for item in json.load(f):
+                if item.get("name", "").lower() == repo_name.lower():
+                    repo_url = item.get("url", repo_url)
+                    repo_desc = item.get("description", "")
+                    break
+    _append_repo_to_excel(repo_name, repo_url, repo_desc)
 
 
 def publish_video():
