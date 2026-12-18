@@ -17,45 +17,32 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Setup Node.js (for HyperFrames)
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install HyperFrames CLI
-        run: npm install -g hyperframes
-          
-      - name: Install System Utilities (FFmpeg & ImageMagick)
+      - name: Install System Utilities (FFmpeg, Charm VHS & Fonts)
         run: |
+          sudo mkdir -p /etc/apt/keyrings
+          curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --yes --dearmor -o /etc/apt/keyrings/charm.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
           sudo apt-get update
-          sudo apt-get install -y imagemagick ffmpeg fonts-liberation espeak-ng libsndfile1
-          for policy in /etc/ImageMagick-*/policy.xml; do
-            [ -f "$policy" ] && sudo sed -i 's/<policy domain="path" rights="none" pattern="@\*"\/>/<policy domain="path" rights="read|write" pattern="@\*"\/>/g' "$policy"
-          done
+          sudo apt-get install -y ffmpeg vhs ttyd fonts-liberation fonts-dejavu-core libsndfile1
 
       # ----------------------------------------------------
       # CACHE SETUP
       # ----------------------------------------------------
-      - name: Cache Python Venv & Playwright Browsers
+      - name: Cache Python Venv & Whisper Models
         id: cache-deps
         uses: actions/cache@v4
         with:
           path: |
             venv
-            ~/.cache/ms-playwright
-            ~/.cache/kokoro
+            ~/.cache/huggingface
           key: env-cache-${{ runner.os }}-${{ hashFiles('main.py') }}
 
-      - name: Install Python Dependencies & Browser
+      - name: Install Python Dependencies
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/pip install requests beautifulsoup4 google-genai kokoro-onnx soundfile setuptools-rust openai-whisper playwright
-          venv/bin/playwright install chromium
-
-      - name: Install Playwright OS Dependencies
-        run: venv/bin/playwright install-deps chromium
+          venv/bin/pip install requests beautifulsoup4 google-genai pydantic edge-tts faster-whisper numpy soundfile pillow
 
       # ----------------------------------------------------
       # PIPELINE EXECUTION (SEPARATED STEPS)
