@@ -67,6 +67,12 @@ class Storyboard(BaseModel):
     outro: Beat = Field(
         description="25-29s outro naming the GitHub repo clearly and ending with 'Follow tech nuggetz for interesting updates.'"
     )
+    instagram_caption: str = Field(
+        description="Unique 1-to-2 line Instagram Reel caption tailored to this script and repo (no hashtags, max 2 lines)."
+    )
+    hashtags: list[str] = Field(
+        description="4 to 7 relevant topic-specific hashtags starting with #, e.g. ['#python', '#devtools', '#opensource', '#coding']."
+    )
 
 
 def _gemini_with_retry(client, contents, config=None):
@@ -211,6 +217,8 @@ def generate_script():
         "- Before (3-12s): messy/slow/boilerplate workflow; code_or_commands must show long boilerplate or slow steps.\n"
         "- After (12-25s): clean 1-2 line solution using the repo; code_or_commands must show clean Python code or CLI command.\n"
         "- Outro (25-29s): mention the repo name clearly and end the voiceover with 'Follow tech nuggetz for interesting updates.'\n"
+        "- instagram_caption: write a unique 1-to-2 line caption summarizing the exact hook/solution in the script (do not include hashtags in this field; keep it at most 2 lines).\n"
+        "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
         f"Available repos:\n{json.dumps(repos, indent=2)}\n\n"
@@ -908,6 +916,45 @@ def assemble_video():
     _append_repo_to_excel(repo_name, repo_url, repo_desc)
 
 
+def _format_instagram_caption(storyboard):
+    raw_caption = (storyboard.get("instagram_caption") or "").strip()
+    # Remove any inline hashtags the model may have slipped into the prose
+    prose_lines = []
+    for line in raw_caption.splitlines():
+        cleaned = re.sub(r"(?<!\w)#\w+", "", line).strip()
+        if cleaned:
+            prose_lines.append(cleaned)
+
+    if not prose_lines:
+        repo_name = storyboard.get("repo_name", "this repo")
+        prose_lines = [f"Stop doing this the slow way — meet {repo_name}. Follow Tech Nuggetz!"]
+
+    # Reserve the 3rd line for hashtags so the full post never exceeds 3 lines
+    prose_lines = prose_lines[:2]
+
+    raw_tags = storyboard.get("hashtags") or []
+    tags = []
+    seen = set()
+    for t in raw_tags:
+        clean_t = re.sub(r"[^a-zA-Z0-9_]", "", str(t).lstrip("#").strip()).lower()
+        if clean_t and clean_t not in seen:
+            seen.add(clean_t)
+            tags.append(f"#{clean_t}")
+        if len(tags) >= 7:
+            break
+
+    fallbacks = ["#python", "#github", "#opensource", "#coding", "#devtools", "#programming"]
+    for fb in fallbacks:
+        if len(tags) >= 4:
+            break
+        key = fb.lstrip("#")
+        if key not in seen:
+            seen.add(key)
+            tags.append(fb)
+
+    return "\n".join(prose_lines + [" ".join(tags[:7])])
+
+
 def publish_video():
     print("[6] Publishing to Instagram...")
     api_version = "v19.0"
@@ -915,14 +962,15 @@ def publish_video():
         print("Skipping publish: Missing Instagram secrets.")
         return
 
-    caption = "Follow Tech Nuggetz for interesting updates! 🚀 #github #python #coding"
+    caption = (
+        "Fresh Python dev drop — follow Tech Nuggetz for more!\n"
+        "#python #github #opensource #coding #devtools"
+    )
     if os.path.exists(STORYBOARD_FILE):
         with open(STORYBOARD_FILE, "r", encoding="utf-8") as f:
             sb = json.load(f)
-        caption = (
-            f"Stop doing this the hard way! Check out {sb.get('repo_name', 'this Python repo')} 🚀 "
-            "Follow Tech Nuggetz for interesting updates! #github #python #coding"
-        )
+        caption = _format_instagram_caption(sb)
+    print(f"    Instagram Caption:\n{caption}")
 
     print("    Uploading to temporary host to get public URL...")
     with open(OUTPUT_VIDEO, "rb") as f:
