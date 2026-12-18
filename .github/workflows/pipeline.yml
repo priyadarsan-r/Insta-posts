@@ -20,7 +20,7 @@ jobs:
       - name: Install System Utilities (FFmpeg & ImageMagick)
         run: |
           sudo apt-get update
-          sudo apt-get install -y imagemagick ffmpeg fonts-liberation
+          sudo apt-get install -y imagemagick ffmpeg fonts-liberation espeak-ng libsndfile1
           for policy in /etc/ImageMagick-*/policy.xml; do
             [ -f "$policy" ] && sudo sed -i 's/<policy domain="path" rights="none" pattern="@\*"\/>/<policy domain="path" rights="read|write" pattern="@\*"\/>/g' "$policy"
           done
@@ -35,6 +35,7 @@ jobs:
           path: |
             venv
             ~/.cache/ms-playwright
+            ~/.cache/huggingface
           key: env-cache-${{ runner.os }}-${{ hashFiles('main.py') }}
 
       - name: Install Python Dependencies & Browser
@@ -42,7 +43,7 @@ jobs:
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/pip install requests beautifulsoup4 google-genai gTTS setuptools-rust openai-whisper playwright "moviepy<2.0.0"
+          venv/bin/pip install requests beautifulsoup4 google-genai "kokoro>=0.9.4" soundfile setuptools-rust openai-whisper playwright "moviepy<2.0.0"
           venv/bin/playwright install chromium
 
       - name: Install Playwright OS Dependencies
