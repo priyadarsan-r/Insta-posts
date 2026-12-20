@@ -217,7 +217,7 @@ def generate_script():
         "- Before (3-12s): messy/slow/boilerplate workflow; code_or_commands must show long boilerplate or slow steps.\n"
         "- After (12-25s): clean 1-2 line solution using the repo; code_or_commands must show clean Python code or CLI command.\n"
         "- Outro (25-29s): mention the repo name clearly and end the voiceover with 'Follow tech nuggetz for interesting updates.'\n"
-        "- instagram_caption: write a unique 1-to-2 line caption summarizing the exact hook/solution in the script (do not include hashtags in this field; keep it at most 2 lines).\n"
+        "- instagram_caption: write a unique 1-to-2 line caption summarizing the exact hook/solution in the script (do not include hashtags, follow calls-to-action, or link mentions in this field; those are appended automatically; keep it at most 2 lines).\n"
         "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
@@ -916,6 +916,18 @@ def assemble_video():
     _append_repo_to_excel(repo_name, repo_url, repo_desc)
 
 
+def _repo_keyword(repo_name):
+    """Unique comment keyword for a repo, e.g. 'FlashML-org/FreeToken' -> 'FREETOKEN'."""
+    short_name = str(repo_name or "").split("/")[-1]
+    parts = [part.upper() for part in re.split(r"[^A-Za-z0-9]+", short_name) if part]
+    keyword = ""
+    for part in parts:
+        if keyword and len(keyword) + len(part) > 16:
+            break
+        keyword += part
+    return keyword[:16] or "REPO"
+
+
 def _format_instagram_caption(storyboard):
     raw_caption = (storyboard.get("instagram_caption") or "").strip()
     # Remove any inline hashtags the model may have slipped into the prose
@@ -925,12 +937,26 @@ def _format_instagram_caption(storyboard):
         if cleaned:
             prose_lines.append(cleaned)
 
-    if not prose_lines:
-        repo_name = storyboard.get("repo_name", "this repo")
-        prose_lines = [f"Stop doing this the slow way — meet {repo_name}. Follow Tech Nuggetz!"]
+    # Drop any CTA/link lines the model added; the funnel lines below are canonical
+    prose_lines = [
+        line for line in prose_lines
+        if "follow tech nuggetz" not in line.lower()
+        and "link in bio" not in line.lower()
+        and "@tech_nuggetz" not in line.lower()
+    ]
 
-    # Reserve the 3rd line for hashtags so the full post never exceeds 3 lines
+    repo_name = storyboard.get("repo_name", "this repo")
+    if not prose_lines:
+        prose_lines = [f"Stop doing this the slow way — meet {repo_name}."]
+
     prose_lines = prose_lines[:2]
+    keyword = _repo_keyword(repo_name)
+    cta_lines = [
+        f'💬 Comment "{keyword}" for this tool • 🔗 Repo link in bio',
+        "🚀 Follow @tech_nuggetz — 4 free GitHub tools a day",
+    ]
+    if "/" in repo_name:
+        cta_lines.insert(0, f"⭐ {repo_name} on GitHub")
 
     raw_tags = storyboard.get("hashtags") or []
     tags = []
@@ -952,7 +978,7 @@ def _format_instagram_caption(storyboard):
             seen.add(key)
             tags.append(fb)
 
-    return "\n".join(prose_lines + [" ".join(tags[:7])])
+    return "\n".join(prose_lines + cta_lines + [" ".join(tags[:7])])
 
 
 def publish_video():
@@ -963,7 +989,8 @@ def publish_video():
         return
 
     caption = (
-        "Fresh Python dev drop — follow Tech Nuggetz for more!\n"
+        "Fresh Python dev drop — repo link in bio!\n"
+        "🚀 Follow @tech_nuggetz — 4 free GitHub tools a day\n"
         "#python #github #opensource #coding #devtools"
     )
     if os.path.exists(STORYBOARD_FILE):
