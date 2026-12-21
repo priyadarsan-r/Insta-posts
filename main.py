@@ -67,6 +67,9 @@ class Storyboard(BaseModel):
     outro: Beat = Field(
         description="36-45s ironic outro: warn viewers not to use it, name the repo, then comment-keyword + follow CTA."
     )
+    hook_title: str = Field(
+        description="Short thumbnail hook title, 3-6 words, curiosity-driven, e.g. 'THIS SHOULD BE ILLEGAL', 'FREE FOREVER?', 'YOUR PC CAN DO THIS'. No repo name."
+    )
     instagram_caption: str = Field(
         description="Unique 1-to-2 line Instagram Reel caption tailored to this script and repo (no hashtags, max 2 lines)."
     )
@@ -211,9 +214,10 @@ def generate_script():
         "Do not invent features: only claim what the repo description supports; if a capability is "
         "uncertain, phrase it as what it is built to do.\n"
         "Structure:\n"
-        "- Hook (0-4s): pattern-interrupt opener, rotate style: 'I think I just found the most unfair "
-        "GitHub repo ever made.' / 'This GitHub repo probably should not be free.' / 'Someone just "
-        "open-sourced the thing companies charge thousands for.'\n"
+        "- Hook (0-4s): pattern-interrupt opener. NEVER start with 'I think I just' and never reuse the "
+        "same opener style twice in a row; rotate widely: 'This should probably be illegal.' / 'Stop "
+        "paying for this.' / 'Your laptop was hiding this.' / 'Nobody told you this was free.' / 'Delete "
+        "that subscription.' / 'This feels like cheating.' / 'Wait. This is actually free?'\n"
         "- Reveal + proof (4-20s): name what it does in plain words, as if showing a demo: 'Apparently, "
         "it can ...' then the concrete result. Add one deadpan judgement: 'which is obviously completely "
         "unacceptable.'\n"
@@ -233,12 +237,12 @@ def generate_script():
         "expose Reel (faceless, dark room, big centred word captions, demo panel as proof).\n"
         "Rules:\n"
         "- Set is_cli_tool=true ONLY if the repo is primarily invoked as a CLI command; set is_cli_tool=false for Python libraries, SDKs, frameworks, or AI agents.\n"
-        "- Hook (0-4s): reverse-psychology opener from the script, ~10-14 words. badge_text: 'MOST UNFAIR REPO?' style, 2-4 words.\n"
+        "- Hook (0-4s): reverse-psychology opener from the script, ~10-14 words, never starting 'I think I just'. badge_text: 2-4 words. hook_title: 3-6 word thumbnail title, different from the spoken hook.\n"
         "- Before beat = Reveal + proof (4-20s): what the repo does + concrete demo result, ~35-45 words. code_or_commands: real install/run commands from the repo. badge_text: 'HOW IT WORKS'.\n"
         "- After beat = Escalation (20-36s): starts 'And somehow, it gets worse.' + two more capabilities, ~35-45 words. code_or_commands: get-started steps/commands a viewer would actually run. badge_text: 'GET STARTED'.\n"
         "- Outro (36-45s): ironic warning naming the repo, comment-keyword line, end with 'Follow tech nuggetz for interesting updates.' badge_text: 'DO NOT DOWNLOAD'.\n"
         "- visual_bullets: before beat = 3 HOW IT WORKS steps (plain words, <38 chars); after beat = 2-3 result/benefit lines.\n"
-        "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a hook like 'this might be the most unfair github repo i have ever seen.' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
+        "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a fresh hook in your own words, NEVER 'this might be the most unfair...' and never starting with 'i think i just' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
         "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
@@ -796,6 +800,10 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     margin-bottom: 30px;
   }}
   .repo-shot {{ width: 100%; height: 100%; object-fit: contain; background:#fff; object-position: top; transform-origin: center top; }}
+  .hook-title-top {{ position: absolute; top: 64px; left: 48px; right: 48px; text-align: center;
+    font-size: 92px; font-weight: 900; line-height: 1.05; letter-spacing: -1px; color: #fff;
+    text-transform: uppercase; text-shadow: 0 6px 0 rgba(0,0,0,0.85), 0 14px 44px rgba(0,0,0,0.8); z-index: 5; }}
+  .hook-title-top .hl {{ color: #facc15; }}
   .card-title {{ font-size: 38px; font-weight: 800; letter-spacing: 2px; color: #fff; margin-bottom: 24px; }}
   .steps {{ display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }}
   .repo-card {{ width: 940px; border-radius: 30px; overflow: hidden; border: 3px solid rgba(220,38,38,0.7);
@@ -815,7 +823,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     <div class="presenter"><video id="presenter-vid" data-start="0" data-duration="{final_dur}" data-track-index="0" src="assets/presenter.mp4" muted playsinline loop></video><div class="presenter-shade"></div></div>
 
     <div id="hook" class="scene" data-start="0" data-duration="{hook_dur}" data-track-index="1">
-      <div class="banner banner-blue" style="position:absolute; top:96px;">{hook_badge}</div>
+      <div class="hook-title-top" id="hook-title">{html.escape(storyboard.get("hook_title") or hook_badge)}</div>
       <div class="repo-card" id="hook-repo-card">
         <img src="assets/repo_screen.png" alt="{html.escape(repo_name)}" />
         <div class="repo-url">github.com/{html.escape(repo_name)}</div>
@@ -847,6 +855,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
       const master = gsap.timeline({{ paused: true }});
       master.fromTo("#presenter-vid", {{ scale: 1.04, x: 0, y: 0 }},
         {{ scale: 1.13, x: -14, y: -22, duration: {final_dur}, ease: "none" }}, 0);
+      master.fromTo("#hook-title", {{ y: -40, opacity: 0, scale: 0.94 }}, {{ y: 0, opacity: 1, scale: 1, duration: 0.45, ease: "back.out(1.7)" }}, 0.1);
       master.fromTo("#hook-repo-card", {{ y: 60, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }}, 0.4);
 
       master.fromTo("#before-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {before_start});
