@@ -154,10 +154,11 @@ def fetch_repos():
     print(f"    Loaded {len(seen)} previously posted repo(s) from {EXCEL_FILE}.")
 
     trending_urls = [
-        "https://github.com/trending/python?since=daily",
-        "https://github.com/trending/python?since=weekly",
-        "https://github.com/trending/python?since=monthly",
         "https://github.com/trending?since=daily",
+        "https://github.com/trending?since=weekly",
+        "https://github.com/trending/python?since=daily",
+        "https://github.com/trending/typescript?since=daily",
+        "https://github.com/trending/javascript?since=weekly",
     ]
 
     repos = []
@@ -174,9 +175,9 @@ def fetch_repos():
                 continue
             repos.append(item)
             collected_names.add(key)
-            if len(repos) >= 3:
+            if len(repos) >= 12:
                 break
-        if len(repos) >= 3:
+        if len(repos) >= 12:
             break
 
     if not repos:
@@ -196,8 +197,14 @@ def generate_script():
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     raw_prompt = (
-        "Pick the single best developer repo from these trending GitHub repos for a ~45-second "
-        "faceless Reel in this exact proven format: reverse-psychology expose. The narrator pretends "
+        "Pick the single most interesting repo FOR ORDINARY INSTAGRAM USERS (students, creators, office workers, curious beginners — NOT experienced AI professionals) from these trending GitHub repos for a ~45-second "
+        "faceless Reel in this exact proven format: reverse-psychology expose. Score candidates: "
+        "recognisable problem or famous product it replaces (+3), visible wow result a non-coder "
+        "understands in 3 seconds (+3), free alternative to something people pay for (+2), useful for "
+        "students/creators/jobs/phone/PC daily life (+2), shareable to a friend (+2). REJECT: ML research, "
+        "model weights, training/inference infrastructure, obscure libraries/frameworks/SDKs, devops, "
+        "anything needing a GPU cluster or PhD to appreciate. If every candidate is niche, pick the one "
+        "with the most everyday use. The narrator pretends "
         "to warn viewers about a tool that is 'too powerful / unfair / should not be free', while "
         "demonstrating exactly why everyone will want it. Deadpan, dry, slightly conspiratorial tone. "
         "Short punchy sentences. NO visual directions, NO markdown, NO emojis, NEVER 'Hey guys'. "
@@ -369,7 +376,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,Liberation Sans,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,5,70,70,0,1
+Style: Pop,Liberation Sans,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,70,70,690,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1053,12 +1060,16 @@ def _upload_video_to_temp_host(path):
          {"reqtype": "fileupload"}, "fileToUpload", lambda r: r.text.strip()),
         ("litterbox", "https://litterbox.catbox.moe/resources/internals/api.php",
          {"reqtype": "fileupload", "time": "72h"}, "fileToUpload", lambda r: r.text.strip()),
+        ("0x0", "https://0x0.st",
+         {}, "file", lambda r: r.text.strip()),
+        ("tmpfiles", "https://tmpfiles.org/api/v1/upload",
+         {}, "file", lambda r: r.json()["data"]["url"].replace("tmpfiles.org/", "tmpfiles.org/dl/")),
         ("uguu", "https://uguu.se/upload?output=json",
          {}, "files[]", lambda r: r.json()["files"][0]["url"]),
     ]
     last_error = None
     for name, url, data, field, parse in hosts:
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 with open(path, "rb") as f:
                     resp = requests.post(url, data=data, files={field: f}, timeout=(15, 180))
@@ -1069,9 +1080,9 @@ def _upload_video_to_temp_host(path):
                 raise RuntimeError(f"{name} returned no URL: {resp.text[:200]}")
             except Exception as exc:
                 last_error = exc
-                print(f"    ⚠️ {name} upload attempt {attempt + 1}/2 failed: {exc}")
-                if attempt == 0:
-                    time.sleep(10)
+                print(f"    ⚠️ {name} upload attempt {attempt + 1}/3 failed: {exc}")
+                if attempt < 2:
+                    time.sleep(10 * (attempt + 1))
     raise RuntimeError(f"All temporary hosts failed to accept the video: {last_error}")
 
 
