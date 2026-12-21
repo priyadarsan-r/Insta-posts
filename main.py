@@ -588,6 +588,14 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     os.makedirs(assets_dir, exist_ok=True)
 
     shutil.copy2("repo_screen.png", os.path.join(assets_dir, "repo_screen.png"))
+    presenter_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "presenter.jpg")
+    if os.path.exists(presenter_src):
+        shutil.copy2(presenter_src, os.path.join(assets_dir, "presenter.jpg"))
+    else:
+        import base64 as _b64
+        from presenter_data import PRESENTER_JPEG_B64
+        with open(os.path.join(assets_dir, "presenter.jpg"), "wb") as _f:
+            _f.write(_b64.b64decode(PRESENTER_JPEG_B64))
 
     hook_dur = timings["hook"]
     before_dur = timings["before"]
@@ -679,6 +687,10 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
                 linear-gradient(180deg, #120707 0%, #070404 55%, #0d0505 100%);
     overflow: hidden;
   }}
+  .presenter {{ position: absolute; inset: 0; overflow: hidden; }}
+  .presenter img {{ width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 38%; }}
+  .presenter-shade {{ position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.05) 30%, rgba(0,0,0,0.18) 62%, rgba(0,0,0,0.72) 100%); }}
   .grid-bg {{
     position: absolute; inset: 0;
     background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
@@ -688,7 +700,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   .scene {{
     position: absolute; inset: 0;
     display: flex; flex-direction: column;
-    align-items: center; padding: 110px 64px 440px;
+    align-items: center; justify-content: flex-end; padding: 90px 64px 300px;
   }}
   .banner {{
     display: inline-flex; align-items: center; gap: 16px;
@@ -718,8 +730,8 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   }}
   .spark-svg {{ width: 110px; height: 110px; margin-bottom: 28px; }}
   .graphic-panel, .media-card {{
-    width: 940px; border-radius: 30px;
-    background: rgba(15, 23, 42, 0.88);
+    width: 940px; backdrop-filter: blur(2px); border-radius: 30px;
+    background: rgba(10, 6, 6, 0.82);
     padding: 34px; margin-bottom: 36px;
     box-shadow: 0 28px 70px rgba(0,0,0,0.6);
   }}
@@ -775,7 +787,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   .bullet.green span {{ background: #22c55e; box-shadow: 0 0 12px #22c55e; }}
   .bullet.blue span {{ background: #38bdf8; box-shadow: 0 0 12px #38bdf8; }}
   .repo-frame {{
-    width: 940px; height: 1120px; border-radius: 30px;
+    width: 940px; height: 760px; border-radius: 30px;
     border: 3px solid rgba(56, 189, 248, 0.55);
     overflow: hidden; background: #0d1117;
     box-shadow: 0 30px 90px rgba(0,0,0,0.75);
@@ -792,35 +804,27 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
 </head>
 <body>
   <div id="root" data-composition-id="tech-nuggetz-reel" data-width="1080" data-height="1920" data-fps="30" data-duration="{final_dur}">
-    <div class="grid-bg"></div>
+    <div class="presenter"><img id="presenter-img" src="assets/presenter.jpg" alt="" /><div class="presenter-shade"></div></div>
 
     <div id="hook" class="scene" data-start="0" data-duration="{hook_dur}" data-track-index="1">
-      <div class="banner banner-blue">{hook_badge}</div>
-      <div class="hook-wrap">
-        <svg class="spark-svg" viewBox="0 0 64 64" fill="none">
-          <circle cx="32" cy="32" r="30" stroke="#38BDF8" stroke-width="3" fill="rgba(56,189,248,0.12)"/>
-          <path d="M35 14L19 35H31L29 50L45 29H33L35 14Z" fill="#FFE84D"/>
-        </svg>
-        <h1 class="hook-title">{html.escape(storyboard["hook"]["voiceover"])}</h1>
-        <div class="repo-chip">github.com/{html.escape(repo_name)}</div>
-        <div class="bullets">{_bullets_html(storyboard["hook"]["visual_bullets"], "blue")}</div>
-      </div>
+      <div class="banner banner-blue" style="position:absolute; top:96px;">{hook_badge}</div>
+      <div class="repo-chip">github.com/{html.escape(repo_name)}</div>
     </div>
 
     <div id="before" class="scene" data-start="{before_start}" data-duration="{before_dur}" data-track-index="1">
-      <div class="banner banner-red">&#10005; {before_badge}</div>
+      <div class="banner banner-red" style="position:absolute; top:96px;">&#10005; {before_badge}</div>
       {before_center_html}
       <div class="bullets">{_bullets_html(storyboard["before"]["visual_bullets"], "red")}</div>
     </div>
 
     <div id="after" class="scene" data-start="{after_start}" data-duration="{after_dur}" data-track-index="1">
-      <div class="banner banner-green">&#10003; {after_badge}</div>
+      <div class="banner banner-green" style="position:absolute; top:96px;">&#10003; {after_badge}</div>
       {after_center_html}
       <div class="bullets">{_bullets_html(storyboard["after"]["visual_bullets"], "green")}</div>
     </div>
 
     <div id="outro" class="scene" data-start="{outro_start}" data-duration="{outro_dur}" data-track-index="1">
-      <div class="banner banner-dark">GITHUB.COM/{html.escape(repo_name.upper())}</div>
+      <div class="banner banner-dark" style="position:absolute; top:96px;">GITHUB.COM/{html.escape(repo_name.upper())}</div>
       <div class="repo-frame">
         <img id="repo-shot-img" class="repo-shot" src="assets/repo_screen.png" alt="{html.escape(repo_name)}" />
       </div>
@@ -832,8 +836,9 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     window.__timelines = window.__timelines || {{}};
     if (window.gsap) {{
       const master = gsap.timeline({{ paused: true }});
-      master.fromTo("#hook .hook-title", {{ y: 36 }}, {{ y: 0, duration: 0.45, ease: "power3.out" }}, 0);
-      master.fromTo("#hook .bullet", {{ y: 20 }}, {{ y: 0, stagger: 0.12, duration: 0.35 }}, 0.25);
+      master.fromTo("#presenter-img", {{ scale: 1.04, x: 0, y: 0 }},
+        {{ scale: 1.13, x: -14, y: -22, duration: {final_dur}, ease: "none" }}, 0);
+      master.fromTo("#hook .repo-chip", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4 }}, 0.3);
 
       master.fromTo("#before-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {before_start});
       master.fromTo("#before .bullet", {{ x: -24 }}, {{ x: 0, stagger: 0.18, duration: 0.35, immediateRender: false }}, {before_start} + 0.2);
