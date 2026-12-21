@@ -268,6 +268,46 @@ def _get_media_duration(path):
     return float(out)
 
 
+FALLBACK_VOICES = ["en-US-GuyNeural", "en-US-ChristopherNeural"]
+
+
+async def _synthesize_one(text, filename):
+    """edge-tts with retries + fallback voices, then gTTS as a last resort.
+
+    Microsoft's service intermittently closes the connection before sending
+    audio (close code 1006), especially from shared/cloud IPs, so a single
+    attempt is not reliable enough for a scheduled pipeline.
+    """
+    voices = [VOICE] + [v for v in FALLBACK_VOICES if v != VOICE]
+    last_error = None
+    for voice in voices:
+        for attempt in range(3):
+            try:
+                comm = edge_tts.Communicate(text, voice=voice, rate=VOICE_RATE)
+                await comm.save(filename)
+                if os.path.exists(filename) and os.path.getsize(filename) > 0:
+                    if voice != VOICE:
+                        print(f"    ⚠️ {filename}: used fallback voice {voice}")
+                    return
+                raise RuntimeError(f"edge-tts produced an empty file for {filename}")
+            except Exception as exc:  # network/service flakiness, not a code bug
+                last_error = exc
+                wait = 5 * (attempt + 1) ** 2
+                print(f"    ⚠️ edge-tts {voice} attempt {attempt + 1}/3 failed for {filename}: {exc}")
+                if attempt < 2:
+                    await asyncio.sleep(wait)
+    print(f"    ⚠️ edge-tts unavailable ({last_error}); falling back to gTTS for {filename}")
+    try:
+        from gtts import gTTS
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "gtts"], check=True)
+        from gtts import gTTS
+
+    gTTS(text=text, lang="en").save(filename)
+    if not (os.path.exists(filename) and os.path.getsize(filename) > 0):
+        raise RuntimeError(f"All TTS routes failed for {filename}: {last_error}")
+
+
 async def _synthesize_beats(storyboard):
     beats = [
         ("hook.mp3", storyboard["hook"]["voiceover"]),
@@ -276,8 +316,8 @@ async def _synthesize_beats(storyboard):
         ("outro.mp3", storyboard["outro"]["voiceover"]),
     ]
     for filename, text in beats:
-        comm = edge_tts.Communicate(text.strip(), voice=VOICE, rate=VOICE_RATE)
-        await comm.save(filename)
+        await _synthesize_one(text.strip(), filename)
+        await asyncio.sleep(1)  # be gentle with the TTS endpoint between beats
 
 
 def _fmt_ass_time(sec):
@@ -981,12 +1021,44 @@ def _format_instagram_caption(storyboard):
     return "\n".join(prose_lines + cta_lines + [" ".join(tags[:7])])
 
 
+def _upload_video_to_temp_host(path):
+    """Upload the reel to a temporary public host Meta can fetch from.
+
+    Tries catbox, then litterbox (catbox's temporary host), then uguu, with
+    retries and timeouts — a single host timing out must not kill the run.
+    """
+    hosts = [
+        ("catbox", "https://catbox.moe/user/api.php",
+         {"reqtype": "fileupload"}, "fileToUpload", lambda r: r.text.strip()),
+        ("litterbox", "https://litterbox.catbox.moe/resources/internals/api.php",
+         {"reqtype": "fileupload", "time": "72h"}, "fileToUpload", lambda r: r.text.strip()),
+        ("uguu", "https://uguu.se/upload?output=json",
+         {}, "files[]", lambda r: r.json()["files"][0]["url"]),
+    ]
+    last_error = None
+    for name, url, data, field, parse in hosts:
+        for attempt in range(2):
+            try:
+                with open(path, "rb") as f:
+                    resp = requests.post(url, data=data, files={field: f}, timeout=(15, 180))
+                video_url = parse(resp).strip()
+                if video_url.startswith("http"):
+                    print(f"    Uploaded via {name}: {video_url}")
+                    return video_url
+                raise RuntimeError(f"{name} returned no URL: {resp.text[:200]}")
+            except Exception as exc:
+                last_error = exc
+                print(f"    ⚠️ {name} upload attempt {attempt + 1}/2 failed: {exc}")
+                if attempt == 0:
+                    time.sleep(10)
+    raise RuntimeError(f"All temporary hosts failed to accept the video: {last_error}")
+
+
 def publish_video():
     print("[6] Publishing to Instagram...")
     api_version = "v19.0"
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
-        print("Skipping publish: Missing Instagram secrets.")
-        return
+        raise RuntimeError("Missing Instagram secrets (IG_USER_ID / IG_ACCESS_TOKEN).")
 
     caption = (
         "Fresh Python dev drop — repo link in bio!\n"
@@ -1000,17 +1072,7 @@ def publish_video():
     print(f"    Instagram Caption:\n{caption}")
 
     print("    Uploading to temporary host to get public URL...")
-    with open(OUTPUT_VIDEO, "rb") as f:
-        upload_req = requests.post(
-            "https://catbox.moe/user/api.php",
-            data={"reqtype": "fileupload"},
-            files={"fileToUpload": f},
-        )
-    video_url = upload_req.text.strip()
-
-    if not video_url.startswith("http"):
-        raise Exception(f"Failed to upload to temp host: {video_url}")
-    print(f"    Public Video URL: {video_url}")
+    video_url = _upload_video_to_temp_host(OUTPUT_VIDEO)
 
     print("    Creating Instagram Container...")
     res = requests.post(
@@ -1022,6 +1084,7 @@ def publish_video():
             "share_to_feed": "true",
             "access_token": IG_ACCESS_TOKEN,
         },
+        timeout=60,
     ).json()
 
     if "id" not in res:
@@ -1034,6 +1097,7 @@ def publish_video():
         status_res = requests.get(
             f"https://graph.facebook.com/{api_version}/{container_id}",
             params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
+            timeout=60,
         ).json()
         status = status_res.get("status_code")
 
@@ -1052,6 +1116,7 @@ def publish_video():
         pub_res = requests.post(
             f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media_publish",
             data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
+            timeout=60,
         ).json()
 
         if "id" in pub_res:
