@@ -1058,41 +1058,37 @@ def _format_instagram_caption(storyboard):
     return "\n".join(prose_lines + cta_lines + [" ".join(tags[:7])])
 
 
-def _upload_video_to_temp_host(path):
-    """Upload the reel to a temporary public host Meta can fetch from.
+def _upload_video_urls(path):
+    """Yield public URLs from temporary hosts Meta can fetch from.
 
-    Tries catbox, then litterbox (catbox's temporary host), then uguu, with
-    retries and timeouts — a single host timing out must not kill the run.
+    catbox/litterbox first (direct MP4 links Meta accepts), then pixeldrain,
+    then uguu. tmpfiles/0x0 removed: Meta processing fails on their URLs.
     """
     hosts = [
         ("catbox", "https://catbox.moe/user/api.php",
          {"reqtype": "fileupload"}, "fileToUpload", lambda r: r.text.strip()),
         ("litterbox", "https://litterbox.catbox.moe/resources/internals/api.php",
          {"reqtype": "fileupload", "time": "72h"}, "fileToUpload", lambda r: r.text.strip()),
-        ("0x0", "https://0x0.st",
-         {}, "file", lambda r: r.text.strip()),
-        ("tmpfiles", "https://tmpfiles.org/api/v1/upload",
-         {}, "file", lambda r: r.json()["data"]["url"].replace("tmpfiles.org/", "tmpfiles.org/dl/")),
+        ("pixeldrain", "https://pixeldrain.com/api/file",
+         {}, "file", lambda r: "https://pixeldrain.com/api/file/" + r.json()["id"]),
         ("uguu", "https://uguu.se/upload?output=json",
          {}, "files[]", lambda r: r.json()["files"][0]["url"]),
     ]
-    last_error = None
     for name, url, data, field, parse in hosts:
         for attempt in range(3):
             try:
                 with open(path, "rb") as f:
-                    resp = requests.post(url, data=data, files={field: f}, timeout=(15, 180))
+                    resp = requests.post(url, data=data, files={field: f}, timeout=(20, 240))
                 video_url = parse(resp).strip()
                 if video_url.startswith("http"):
                     print(f"    Uploaded via {name}: {video_url}")
-                    return video_url
+                    yield video_url
+                    break
                 raise RuntimeError(f"{name} returned no URL: {resp.text[:200]}")
             except Exception as exc:
-                last_error = exc
                 print(f"    ⚠️ {name} upload attempt {attempt + 1}/3 failed: {exc}")
                 if attempt < 2:
-                    time.sleep(10 * (attempt + 1))
-    raise RuntimeError(f"All temporary hosts failed to accept the video: {last_error}")
+                    time.sleep(15 * (attempt + 1))
 
 
 def publish_video():
@@ -1112,45 +1108,46 @@ def publish_video():
         caption = _format_instagram_caption(sb)
     print(f"    Instagram Caption:\n{caption}")
 
-    print("    Uploading to temporary host to get public URL...")
-    video_url = _upload_video_to_temp_host(OUTPUT_VIDEO)
-
-    print("    Creating Instagram Container...")
-    res = requests.post(
-        f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media",
-        data={
-            "media_type": "REELS",
-            "video_url": video_url,
-            "caption": caption,
-            "share_to_feed": "true",
-            "access_token": IG_ACCESS_TOKEN,
-        },
-        timeout=60,
-    ).json()
-
-    if "id" not in res:
-        raise Exception(f"Failed to create IG container: {res}")
-
-    container_id = res["id"]
-
-    print("    Waiting for Meta to process the video...")
-    for _ in range(30):
-        status_res = requests.get(
-            f"https://graph.facebook.com/{api_version}/{container_id}",
-            params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
+    container_id = None
+    for video_url in _upload_video_urls(OUTPUT_VIDEO):
+        print("    Creating Instagram Container...")
+        res = requests.post(
+            f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media",
+            data={
+                "media_type": "REELS",
+                "video_url": video_url,
+                "caption": caption,
+                "share_to_feed": "true",
+                "access_token": IG_ACCESS_TOKEN,
+            },
             timeout=60,
         ).json()
-        status = status_res.get("status_code")
-
-        if status == "FINISHED":
+        if "id" not in res:
+            print(f"    Container failed for {video_url}: {res}; trying next host...")
+            continue
+        cid = res["id"]
+        print("    Waiting for Meta to process the video...")
+        for _ in range(20):
+            status_res = requests.get(
+                f"https://graph.facebook.com/{api_version}/{cid}",
+                params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
+                timeout=60,
+            ).json()
+            status = status_res.get("status_code")
+            if status == "FINISHED":
+                container_id = cid
+                break
+            if status == "ERROR":
+                print("    Meta processing ERROR for this host; trying next host...")
+                break
+            print(f"    Status: {status} - Waiting 15s...")
+            time.sleep(15)
+        if container_id:
             print("    Processing complete. Waiting 60s for Meta's backend to sync...")
             time.sleep(60)
             break
-        elif status == "ERROR":
-            raise Exception("IG processing failed on Meta's end.")
-
-        print(f"    Status: {status} - Waiting 15s...")
-        time.sleep(15)
+    if not container_id:
+        raise Exception("IG processing failed on every upload host.")
 
     print("    Executing final publish...")
     for attempt in range(3):
