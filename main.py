@@ -492,6 +492,16 @@ def _write_vhs_tape(tape_path, output_mp4, theme_json, typing_ms, prompt_str, co
 
 def _capture_github_screen(repo_name, out_path="repo_screen.png"):
     url = f"https://github.com/{repo_name}"
+    try:
+        og = requests.get(f"https://opengraph.githubassets.com/1/{repo_name}", timeout=30)
+        og.raise_for_status()
+        with open(out_path, "wb") as f:
+            f.write(og.content)
+        if os.path.getsize(out_path) > 5000:
+            print(f"    Downloaded GitHub repo card image for {repo_name}.")
+            return
+    except Exception as e:
+        print(f"    OG image fallback triggered: {e}")
     chrome_bin = (
         shutil.which("google-chrome")
         or shutil.which("chromium")
@@ -626,12 +636,12 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     if is_cli:
         before_center_html = f'''
         <div class="media-card red-border" id="before-panel">
-            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">legacy-workflow.sh</span></div>
+            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">how it works</span></div>
             <video id="before-vid" data-start="{before_start}" data-duration="{before_dur}" data-track-index="2" src="assets/before_fit.mp4" muted playsinline></video>
         </div>'''
         after_center_html = f'''
         <div class="media-card green-border" id="after-panel">
-            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">{html.escape(short_repo.lower())}-demo</span></div>
+            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">{html.escape(short_repo.lower())}</span></div>
             <video id="after-vid" data-start="{after_start}" data-duration="{after_dur}" data-track-index="2" src="assets/after_fit.mp4" muted playsinline></video>
         </div>'''
     else:
@@ -808,13 +818,11 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     <div id="before" class="scene" data-start="{before_start}" data-duration="{before_dur}" data-track-index="1">
       <div class="banner banner-red" style="position:absolute; top:96px;">&#10005; {before_badge}</div>
       {before_center_html}
-      <div class="bullets">{_bullets_html(storyboard["before"]["visual_bullets"], "red")}</div>
     </div>
 
     <div id="after" class="scene" data-start="{after_start}" data-duration="{after_dur}" data-track-index="1">
       <div class="banner banner-green" style="position:absolute; top:96px;">&#10003; {after_badge}</div>
       {after_center_html}
-      <div class="bullets">{_bullets_html(storyboard["after"]["visual_bullets"], "green")}</div>
     </div>
 
     <div id="outro" class="scene" data-start="{outro_start}" data-duration="{outro_dur}" data-track-index="1">
