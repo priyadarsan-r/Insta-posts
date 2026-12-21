@@ -227,10 +227,10 @@ def generate_script():
         "Rules:\n"
         "- Set is_cli_tool=true ONLY if the repo is primarily invoked as a CLI command; set is_cli_tool=false for Python libraries, SDKs, frameworks, or AI agents.\n"
         "- Hook (0-4s): reverse-psychology opener from the script, ~10-14 words. badge_text: 'MOST UNFAIR REPO?' style, 2-4 words.\n"
-        "- Before beat = Reveal + proof (4-20s): what the repo does + concrete demo result, ~35-45 words. code_or_commands: the real install/run command or minimal usage lines. badge_text: 'THE PROOF'.\n"
-        "- After beat = Escalation (20-36s): starts 'And somehow, it gets worse.' + two more capabilities, ~35-45 words. code_or_commands: second usage example. badge_text: 'IT GETS WORSE'.\n"
+        "- Before beat = Reveal + proof (4-20s): what the repo does + concrete demo result, ~35-45 words. code_or_commands: real install/run commands from the repo. badge_text: 'HOW IT WORKS'.\n"
+        "- After beat = Escalation (20-36s): starts 'And somehow, it gets worse.' + two more capabilities, ~35-45 words. code_or_commands: get-started steps/commands a viewer would actually run. badge_text: 'GET STARTED'.\n"
         "- Outro (36-45s): ironic warning naming the repo, comment-keyword line, end with 'Follow tech nuggetz for interesting updates.' badge_text: 'DO NOT DOWNLOAD'.\n"
-        "- visual_bullets: max 2 short callouts per beat (the format is minimal; captions carry the video).\n"
+        "- visual_bullets: before beat = 3 HOW IT WORKS steps (plain words, <38 chars); after beat = 2-3 result/benefit lines.\n"
         "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a hook like 'this might be the most unfair github repo i have ever seen.' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
         "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
@@ -614,8 +614,8 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     repo_name = storyboard["repo_name"]
     short_repo = repo_name.split("/")[-1].upper()
     hook_badge = html.escape(_clean_badge_label(storyboard["hook"]["badge_text"]).upper())
-    before_badge = html.escape(_clean_badge_label(storyboard["before"]["badge_text"] or "THE OLD WAY").upper())
-    after_badge = html.escape(f"WITH {short_repo}")
+    before_badge = "HOW IT WORKS"
+    after_badge = "GET STARTED"
 
     def _bullets_html(items, cls):
         return "".join(f'<div class="bullet {cls}"><span></span>{html.escape(b)}</div>' for b in items[:3])
@@ -637,31 +637,16 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     else:
         before_center_html = f'''
         <div class="graphic-panel red-border" id="before-panel">
-            <div class="flow-diagram">
-                <div class="flow-node warn">Manual Setup</div>
-                <div class="flow-arrow">&rarr;</div>
-                <div class="flow-node warn">Boilerplate</div>
-                <div class="flow-arrow">&rarr;</div>
-                <div class="flow-node fail">Fragile Glue</div>
-            </div>
-            <div class="code-card bad-code">
-                <div class="code-head">old_approach.py &bull; slow &amp; verbose</div>
-                {_code_lines_html(storyboard["before"]["code_or_commands"])}
-            </div>
+            <div class="card-title">HOW IT WORKS</div>
+            <div class="steps">{_bullets_html(storyboard["before"]["visual_bullets"], "red")}</div>
         </div>'''
         after_center_html = f'''
-        <div class="graphic-panel green-border" id="after-panel">
-            <div class="flow-diagram">
-                <div class="flow-node clean">Your Input</div>
-                <div class="flow-arrow ok">&rarr;</div>
-                <div class="flow-node core">{html.escape(short_repo)}</div>
-                <div class="flow-arrow ok">&rarr;</div>
-                <div class="flow-node done">Done</div>
-            </div>
+        <div class="graphic-panel red-border" id="after-panel">
+            <div class="win-bar"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="win-title">get started</span></div>
             <div class="code-card good-code">
-                <div class="code-head">with_{html.escape(short_repo.lower().replace('-', '_'))}.py &bull; clean &amp; fast</div>
                 {_code_lines_html(storyboard["after"]["code_or_commands"])}
             </div>
+            <div class="steps">{_bullets_html(storyboard["after"]["visual_bullets"], "green")}</div>
         </div>'''
 
     html_content = f'''<!DOCTYPE html>
@@ -794,6 +779,12 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     margin-bottom: 30px;
   }}
   .repo-shot {{ width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: center top; }}
+  .card-title {{ font-size: 38px; font-weight: 800; letter-spacing: 2px; color: #fff; margin-bottom: 24px; }}
+  .steps {{ display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }}
+  .repo-card {{ width: 940px; border-radius: 30px; overflow: hidden; border: 3px solid rgba(220,38,38,0.7);
+    background: rgba(8,6,6,0.9); box-shadow: 0 28px 70px rgba(0,0,0,0.6); }}
+  .repo-card img {{ width: 100%; height: 470px; object-fit: cover; object-position: top; display: block; }}
+  .repo-card .repo-url {{ padding: 20px 28px; font-family: monospace; font-size: 32px; font-weight: 700; color: #fca5a5; }}
   .cta-pill {{
     background: #dc2626; color: #fff;
     font-size: 38px; font-weight: 800; letter-spacing: 1px;
@@ -808,7 +799,10 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
 
     <div id="hook" class="scene" data-start="0" data-duration="{hook_dur}" data-track-index="1">
       <div class="banner banner-blue" style="position:absolute; top:96px;">{hook_badge}</div>
-      <div class="repo-chip">github.com/{html.escape(repo_name)}</div>
+      <div class="repo-card" id="hook-repo-card">
+        <img src="assets/repo_screen.png" alt="{html.escape(repo_name)}" />
+        <div class="repo-url">github.com/{html.escape(repo_name)}</div>
+      </div>
     </div>
 
     <div id="before" class="scene" data-start="{before_start}" data-duration="{before_dur}" data-track-index="1">
@@ -838,7 +832,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
       const master = gsap.timeline({{ paused: true }});
       master.fromTo("#presenter-vid", {{ scale: 1.04, x: 0, y: 0 }},
         {{ scale: 1.13, x: -14, y: -22, duration: {final_dur}, ease: "none" }}, 0);
-      master.fromTo("#hook .repo-chip", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4 }}, 0.3);
+      master.fromTo("#hook-repo-card", {{ y: 60, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }}, 0.4);
 
       master.fromTo("#before-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {before_start});
       master.fromTo("#before .bullet", {{ x: -24 }}, {{ x: 0, stagger: 0.18, duration: 0.35, immediateRender: false }}, {before_start} + 0.2);
