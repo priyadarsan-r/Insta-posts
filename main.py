@@ -588,14 +588,14 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     os.makedirs(assets_dir, exist_ok=True)
 
     shutil.copy2("repo_screen.png", os.path.join(assets_dir, "repo_screen.png"))
-    presenter_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "presenter.jpg")
+    presenter_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "presenter.mp4")
     if os.path.exists(presenter_src):
-        shutil.copy2(presenter_src, os.path.join(assets_dir, "presenter.jpg"))
+        shutil.copy2(presenter_src, os.path.join(assets_dir, "presenter.mp4"))
     else:
         import base64 as _b64
-        from presenter_data import PRESENTER_JPEG_B64
-        with open(os.path.join(assets_dir, "presenter.jpg"), "wb") as _f:
-            _f.write(_b64.b64decode(PRESENTER_JPEG_B64))
+        from presenter_data import PRESENTER_MP4_B64
+        with open(os.path.join(assets_dir, "presenter.mp4"), "wb") as _f:
+            _f.write(_b64.b64decode(PRESENTER_MP4_B64))
 
     hook_dur = timings["hook"]
     before_dur = timings["before"]
@@ -688,7 +688,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     overflow: hidden;
   }}
   .presenter {{ position: absolute; inset: 0; overflow: hidden; }}
-  .presenter img {{ width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 38%; }}
+  .presenter video {{ width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 38%; }}
   .presenter-shade {{ position: absolute; inset: 0;
     background: linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.05) 30%, rgba(0,0,0,0.18) 62%, rgba(0,0,0,0.72) 100%); }}
   .grid-bg {{
@@ -804,7 +804,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
 </head>
 <body>
   <div id="root" data-composition-id="tech-nuggetz-reel" data-width="1080" data-height="1920" data-fps="30" data-duration="{final_dur}">
-    <div class="presenter"><img id="presenter-img" src="assets/presenter.jpg" alt="" /><div class="presenter-shade"></div></div>
+    <div class="presenter"><video id="presenter-vid" data-start="0" data-duration="{final_dur}" data-track-index="0" src="assets/presenter.mp4" muted playsinline loop></video><div class="presenter-shade"></div></div>
 
     <div id="hook" class="scene" data-start="0" data-duration="{hook_dur}" data-track-index="1">
       <div class="banner banner-blue" style="position:absolute; top:96px;">{hook_badge}</div>
@@ -836,7 +836,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     window.__timelines = window.__timelines || {{}};
     if (window.gsap) {{
       const master = gsap.timeline({{ paused: true }});
-      master.fromTo("#presenter-img", {{ scale: 1.04, x: 0, y: 0 }},
+      master.fromTo("#presenter-vid", {{ scale: 1.04, x: 0, y: 0 }},
         {{ scale: 1.13, x: -14, y: -22, duration: {final_dur}, ease: "none" }}, 0);
       master.fromTo("#hook .repo-chip", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4 }}, 0.3);
 
