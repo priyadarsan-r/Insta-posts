@@ -376,7 +376,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,Liberation Sans,72,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,70,70,965,1
+Style: Pop,Liberation Sans,72,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,70,70,950,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -702,7 +702,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   .scene {{
     position: absolute; inset: 0;
     display: flex; flex-direction: column;
-    align-items: center; justify-content: flex-end; padding: 90px 64px 300px;
+    align-items: center; justify-content: flex-end; padding: 90px 64px 340px;
   }}
   .banner {{
     display: inline-flex; align-items: center; gap: 16px;
