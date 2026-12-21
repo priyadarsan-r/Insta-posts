@@ -451,6 +451,16 @@ def generate_audio():
             if txt:
                 words.append({"text": txt, "start": w.start, "end": w.end})
 
+    # Subtitles must show the script we actually voiced, not Whisper's guess
+    # (e.g. "Do not delete" was subtitled "Did not delete"). When the word
+    # counts are close, keep Whisper timings but use the script's words.
+    script_words = []
+    for beat in ("hook", "before", "after", "outro"):
+        script_words.extend(storyboard[beat]["voiceover"].split())
+    if words and abs(len(script_words) - len(words)) <= max(3, len(words) // 10):
+        for word, script_word in zip(words, script_words):
+            word["text"] = script_word
+
     _write_ass_subtitles(words, OUTPUT_ASS)
     print(f"✅ Voiceover ({total_dur:.2f}s) & {OUTPUT_ASS} generated.")
 
@@ -793,15 +803,15 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   .bullet.green span {{ background: #22c55e; box-shadow: 0 0 12px #22c55e; }}
   .bullet.blue span {{ background: #38bdf8; box-shadow: 0 0 12px #38bdf8; }}
   .repo-frame {{
-    width: 940px; height: 560px; border-radius: 30px;
+    width: 940px; height: 430px; border-radius: 30px;
     border: 3px solid rgba(56, 189, 248, 0.55);
     overflow: hidden; background: #0d1117;
     box-shadow: 0 30px 90px rgba(0,0,0,0.75);
-    margin-bottom: 30px;
+    margin-bottom: 24px;
   }}
   .repo-shot {{ width: 100%; height: 100%; object-fit: contain; background:#fff; object-position: top; transform-origin: center top; }}
-  .hook-title-top {{ position: absolute; top: 64px; left: 48px; right: 48px; text-align: center;
-    font-size: 92px; font-weight: 900; line-height: 1.05; letter-spacing: -1px; color: #fff;
+  .hook-title-top {{ position: absolute; top: 88px; left: 48px; right: 48px; text-align: center;
+    font-size: 80px; font-weight: 900; line-height: 1.05; letter-spacing: -1px; color: #fff;
     text-transform: uppercase; text-shadow: 0 6px 0 rgba(0,0,0,0.85), 0 14px 44px rgba(0,0,0,0.8); z-index: 5; }}
   .hook-title-top .hl {{ color: #facc15; }}
   .card-title {{ font-size: 38px; font-weight: 800; letter-spacing: 2px; color: #fff; margin-bottom: 24px; }}
