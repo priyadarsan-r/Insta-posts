@@ -29,7 +29,7 @@ IG_USER_ID = os.environ.get("IG_USER_ID")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 
 VOICE = "en-US-AndrewNeural"
-VOICE_RATE = "+10%"
+VOICE_RATE = "+0%"  # deadpan, unhurried delivery like the reference format
 EXCEL_FILE = "posted_repos.xlsx"
 REPOS_FILE = "repos.json"
 SCRIPT_FILE = "script.txt"
@@ -61,11 +61,11 @@ class Storyboard(BaseModel):
     is_cli_tool: bool = Field(
         description="True ONLY if the repo is primarily used as a terminal CLI tool; False if it is a Python library, SDK, framework, UI, or AI agent."
     )
-    hook: Beat = Field(description="0-3s sharp pain-point opener (no 'Hey guys', ~6-10 words).")
-    before: Beat = Field(description="3-12s messy, slow, or boilerplate way of doing things (~20-28 words).")
-    after: Beat = Field(description="12-25s clean 1-to-2 line solution using the GitHub repo (~25-35 words).")
+    hook: Beat = Field(description="0-4s reverse-psychology hook, ~10-14 words, e.g. 'I think I just found the most unfair GitHub repo ever made.'")
+    before: Beat = Field(description="4-20s reveal + proof: what the repo does, shown like a demo, deadpan disbelief (~35-45 words).")
+    after: Beat = Field(description="20-36s escalation: 'and somehow it gets worse' + 2 more capabilities, each one more unfair (~35-45 words).")
     outro: Beat = Field(
-        description="25-29s outro naming the GitHub repo clearly and ending with 'Follow tech nuggetz for interesting updates.'"
+        description="36-45s ironic outro: warn viewers not to use it, name the repo, then comment-keyword + follow CTA."
     )
     instagram_caption: str = Field(
         description="Unique 1-to-2 line Instagram Reel caption tailored to this script and repo (no hashtags, max 2 lines)."
@@ -196,28 +196,42 @@ def generate_script():
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     raw_prompt = (
-        "Pick the single best developer repo from these trending Python GitHub repos for a ~28-second "
-        "Before-vs-After Reel. Write a raw fast-paced spoken script with NO visual directions, "
-        "NO markdown, NO emojis, and NEVER start with 'Hey guys'.\n"
+        "Pick the single best developer repo from these trending GitHub repos for a ~45-second "
+        "faceless Reel in this exact proven format: reverse-psychology expose. The narrator pretends "
+        "to warn viewers about a tool that is 'too powerful / unfair / should not be free', while "
+        "demonstrating exactly why everyone will want it. Deadpan, dry, slightly conspiratorial tone. "
+        "Short punchy sentences. NO visual directions, NO markdown, NO emojis, NEVER 'Hey guys'. "
+        "Do not invent features: only claim what the repo description supports; if a capability is "
+        "uncertain, phrase it as what it is built to do.\n"
         "Structure:\n"
-        "- Hook (0-3s): sharp pain-point opener.\n"
-        "- Before (3-12s): the messy, slow, or boilerplate way devs currently do it.\n"
-        "- After (12-25s): the clean 1-to-2 line solution using the GitHub repo.\n"
-        "- Outro (25-29s): mention the repo name clearly on GitHub and end with 'Follow tech nuggetz for interesting updates.'\n"
+        "- Hook (0-4s): pattern-interrupt opener, rotate style: 'I think I just found the most unfair "
+        "GitHub repo ever made.' / 'This GitHub repo probably should not be free.' / 'Someone just "
+        "open-sourced the thing companies charge thousands for.'\n"
+        "- Reveal + proof (4-20s): name what it does in plain words, as if showing a demo: 'Apparently, "
+        "it can ...' then the concrete result. Add one deadpan judgement: 'which is obviously completely "
+        "unacceptable.'\n"
+        "- Escalation (20-36s): 'And somehow, it gets worse.' + two more real capabilities, each framed "
+        "as more unfair than the last. End with a dry verdict: 'Absolutely disgusting.'\n"
+        "- Outro (36-45s): ironic warning + CTA: 'So whatever you do, do not go download <repo> before "
+        "your next project. That would be extremely irresponsible. Comment the keyword in the caption "
+        "and I will send you the link, purely so you know what to avoid. Follow tech nuggetz for "
+        "interesting updates.'\n"
         f"Repos:\n{json.dumps(repos, indent=2)}"
     )
     raw_resp = _gemini_with_retry(client, raw_prompt)
     raw_script = raw_resp.text.replace("*", "").replace("#", "").strip()
 
     storyboard_prompt = (
-        "Convert this raw script into a strict 4-beat JSON storyboard for a Before-vs-After coding Reel.\n"
+        "Convert this raw script into a strict 4-beat JSON storyboard for a reverse-psychology "
+        "expose Reel (faceless, dark room, big centred word captions, demo panel as proof).\n"
         "Rules:\n"
         "- Set is_cli_tool=true ONLY if the repo is primarily invoked as a CLI command; set is_cli_tool=false for Python libraries, SDKs, frameworks, or AI agents.\n"
-        "- Hook (0-3s): sharp pain-point opener, no 'Hey guys'.\n"
-        "- Before (3-12s): messy/slow/boilerplate workflow; code_or_commands must show long boilerplate or slow steps.\n"
-        "- After (12-25s): clean 1-2 line solution using the repo; code_or_commands must show clean Python code or CLI command.\n"
-        "- Outro (25-29s): mention the repo name clearly and end the voiceover with 'Follow tech nuggetz for interesting updates.'\n"
-        "- instagram_caption: write a unique 1-to-2 line caption summarizing the exact hook/solution in the script (do not include hashtags, follow calls-to-action, or link mentions in this field; those are appended automatically; keep it at most 2 lines).\n"
+        "- Hook (0-4s): reverse-psychology opener from the script, ~10-14 words. badge_text: 'MOST UNFAIR REPO?' style, 2-4 words.\n"
+        "- Before beat = Reveal + proof (4-20s): what the repo does + concrete demo result, ~35-45 words. code_or_commands: the real install/run command or minimal usage lines. badge_text: 'THE PROOF'.\n"
+        "- After beat = Escalation (20-36s): starts 'And somehow, it gets worse.' + two more capabilities, ~35-45 words. code_or_commands: second usage example. badge_text: 'IT GETS WORSE'.\n"
+        "- Outro (36-45s): ironic warning naming the repo, comment-keyword line, end with 'Follow tech nuggetz for interesting updates.' badge_text: 'DO NOT DOWNLOAD'.\n"
+        "- visual_bullets: max 2 short callouts per beat (the format is minimal; captions carry the video).\n"
+        "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a hook like 'this might be the most unfair github repo i have ever seen.' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
         "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
@@ -340,7 +354,7 @@ def _write_ass_subtitles(words, ass_path):
             gap = w["start"] - cur[-1]["end"]
             cur_len = sum(len(x["text"]) for x in cur)
             ends_punct = cur[-1]["text"][-1] in ".!?,:;"
-            if len(cur) >= 3 or cur_len + len(w["text"]) > 18 or gap > 0.25 or ends_punct:
+            if len(cur) >= 4 or cur_len + len(w["text"]) > 22 or gap > 0.25 or ends_punct:
                 phrases.append(cur)
                 cur = []
         cur.append(w)
@@ -355,7 +369,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,Liberation Sans,76,&H004DE8FF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,390,1
+Style: Pop,Liberation Sans,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,5,70,70,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -651,7 +665,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    background: #07090f;
+    background: #0a0505;
     color: #f8fafc;
     font-family: "Liberation Sans", system-ui, -apple-system, sans-serif;
     overflow: hidden;
@@ -660,16 +674,16 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     position: relative;
     width: 1080px;
     height: 1920px;
-    background: radial-gradient(circle at 20% 18%, rgba(56, 189, 248, 0.18), transparent 45%),
-                radial-gradient(circle at 80% 82%, rgba(168, 85, 247, 0.18), transparent 45%),
-                #07090f;
+    background: radial-gradient(circle at 78% 12%, rgba(220, 38, 38, 0.28), transparent 46%),
+                radial-gradient(circle at 12% 88%, rgba(127, 29, 29, 0.22), transparent 50%),
+                linear-gradient(180deg, #120707 0%, #070404 55%, #0d0505 100%);
     overflow: hidden;
   }}
   .grid-bg {{
     position: absolute; inset: 0;
     background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
                       linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
-    background-size: 64px 64px;
+    background-size: 64px 64px; opacity: 0.35;
   }}
   .scene {{
     position: absolute; inset: 0;
@@ -684,9 +698,9 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     box-shadow: 0 18px 40px rgba(0,0,0,0.45);
     margin-bottom: 48px;
   }}
-  .banner-blue {{ background: #1e40af; color: #fff; }}
+  .banner-blue {{ background: #7f1d1d; color: #fff; }}
   .banner-red {{ background: #dc2626; color: #fff; }}
-  .banner-green {{ background: #16a34a; color: #fff; }}
+  .banner-green {{ background: #991b1b; color: #fff; }}
   .banner-dark {{ background: rgba(15,23,42,0.92); color: #7dd3fc; border-color: #38bdf8; }}
   .hook-wrap {{
     flex: 1; display: flex; flex-direction: column;
@@ -698,8 +712,8 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   }}
   .repo-chip {{
     background: rgba(30, 41, 59, 0.9);
-    border: 2px solid #38bdf8;
-    color: #7dd3fc; font-size: 34px; font-weight: 700;
+    border: 2px solid #ef4444;
+    color: #fca5a5; font-size: 34px; font-weight: 700;
     padding: 16px 36px; border-radius: 999px; margin-bottom: 36px;
   }}
   .spark-svg {{ width: 110px; height: 110px; margin-bottom: 28px; }}
@@ -769,10 +783,10 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   }}
   .repo-shot {{ width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: center top; }}
   .cta-pill {{
-    background: #facc15; color: #0f172a;
+    background: #dc2626; color: #fff;
     font-size: 38px; font-weight: 800; letter-spacing: 1px;
     padding: 20px 48px; border-radius: 999px;
-    box-shadow: 0 14px 36px rgba(250, 204, 21, 0.35);
+    box-shadow: 0 14px 36px rgba(220, 38, 38, 0.45);
   }}
 </style>
 </head>
