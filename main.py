@@ -376,7 +376,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,Liberation Sans,80,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,70,70,690,1
+Style: Pop,Liberation Sans,72,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,70,70,965,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -436,7 +436,7 @@ def generate_audio():
 
     print("    Running faster-whisper (base/CPU) for word-level timestamps...")
     model = WhisperModel("base", device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(FULL_VOICE_FILE, word_timestamps=True)
+    segments, _ = model.transcribe(FULL_VOICE_FILE, word_timestamps=True, initial_prompt="GitHub repo " + storyboard.get("repo_name", "") + " Tech Nuggetz comment keyword")
 
     words = []
     for segment in segments:
@@ -789,13 +789,13 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
   .bullet.green span {{ background: #22c55e; box-shadow: 0 0 12px #22c55e; }}
   .bullet.blue span {{ background: #38bdf8; box-shadow: 0 0 12px #38bdf8; }}
   .repo-frame {{
-    width: 940px; height: 760px; border-radius: 30px;
+    width: 940px; height: 560px; border-radius: 30px;
     border: 3px solid rgba(56, 189, 248, 0.55);
     overflow: hidden; background: #0d1117;
     box-shadow: 0 30px 90px rgba(0,0,0,0.75);
     margin-bottom: 30px;
   }}
-  .repo-shot {{ width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: center top; }}
+  .repo-shot {{ width: 100%; height: 100%; object-fit: contain; background:#fff; object-position: top; transform-origin: center top; }}
   .card-title {{ font-size: 38px; font-weight: 800; letter-spacing: 2px; color: #fff; margin-bottom: 24px; }}
   .steps {{ display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }}
   .repo-card {{ width: 940px; border-radius: 30px; overflow: hidden; border: 3px solid rgba(220,38,38,0.7);
@@ -855,7 +855,7 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
       master.fromTo("#after-panel", {{ y: 36, scale: 0.96 }}, {{ y: 0, scale: 1, duration: 0.45, ease: "power3.out", immediateRender: false }}, {after_start});
       master.fromTo("#after .bullet", {{ x: -24 }}, {{ x: 0, stagger: 0.18, duration: 0.35, immediateRender: false }}, {after_start} + 0.2);
 
-      master.fromTo("#repo-shot-img", {{ scale: 1.0 }}, {{ scale: 1.07, duration: {outro_dur}, ease: "none", immediateRender: false }}, {outro_start});
+      master.fromTo("#repo-shot-img", {{ scale: 1.0 }}, {{ scale: 1.0, duration: {outro_dur}, ease: "none", immediateRender: false }}, {outro_start});
       master.fromTo("#cta-pill", {{ y: 24, scale: 0.94 }}, {{ y: 0, scale: 1, duration: 0.4, ease: "back.out(1.6)", immediateRender: false }}, {outro_start} + 0.2);
 
       window.__timelines["tech-nuggetz-reel"] = master;
