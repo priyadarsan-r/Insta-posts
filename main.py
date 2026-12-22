@@ -214,10 +214,11 @@ def generate_script():
         "Do not invent features: only claim what the repo description supports; if a capability is "
         "uncertain, phrase it as what it is built to do.\n"
         "Structure:\n"
-        "- Hook (0-4s): pattern-interrupt opener. NEVER start with 'I think I just' and never reuse the "
-        "same opener style twice in a row; rotate widely: 'This should probably be illegal.' / 'Stop "
-        "paying for this.' / 'Your laptop was hiding this.' / 'Nobody told you this was free.' / 'Delete "
-        "that subscription.' / 'This feels like cheating.' / 'Wait. This is actually free?'\n"
+        "- Hook (0-6s), TWO parts in this order: FIRST a desire hook naming the outcome viewers want, "
+        "in their words: 'Imagine never paying for <thing> again.' / 'What if your <device> could "
+        "<dream result> for free?' / 'Everyone wants <result>. Nobody wants the <price/effort>.' "
+        "THEN immediately the reverse-psychology twist: '...which is exactly why this repo should not "
+        "exist.' / '...and someone just made it free. Disgusting.' NEVER start with 'I think I just'.\n"
         "- Reveal + proof (4-20s): name what it does in plain words, as if showing a demo: 'Apparently, "
         "it can ...' then the concrete result. Add one deadpan judgement: 'which is obviously completely "
         "unacceptable.'\n"
@@ -237,12 +238,12 @@ def generate_script():
         "expose Reel (faceless, dark room, big centred word captions, demo panel as proof).\n"
         "Rules:\n"
         "- Set is_cli_tool=true ONLY if the repo is primarily invoked as a CLI command; set is_cli_tool=false for Python libraries, SDKs, frameworks, or AI agents.\n"
-        "- Hook (0-4s): reverse-psychology opener from the script, ~10-14 words, never starting 'I think I just'. badge_text: 2-4 words. hook_title: 3-6 word thumbnail title, different from the spoken hook.\n"
+        "- Hook (0-6s): desire hook first (the outcome viewers want), then reverse-psychology twist, ~16-22 words total, never starting 'I think I just'. badge_text: 2-4 words. hook_title: 3-6 word thumbnail title based on the desire, different from the spoken hook.\n"
         "- Before beat = Reveal + proof (4-20s): what the repo does + concrete demo result, ~35-45 words. code_or_commands: real install/run commands from the repo. badge_text: 'HOW IT WORKS'.\n"
         "- After beat = Escalation (20-36s): starts 'And somehow, it gets worse.' + two more capabilities, ~35-45 words. code_or_commands: get-started steps/commands a viewer would actually run. badge_text: 'GET STARTED'.\n"
         "- Outro (36-45s): ironic warning naming the repo, comment-keyword line, end with 'Follow tech nuggetz for interesting updates.' badge_text: 'DO NOT DOWNLOAD'.\n"
         "- visual_bullets: before beat = 3 HOW IT WORKS steps (plain words, <38 chars); after beat = 2-3 result/benefit lines.\n"
-        "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a fresh hook in your own words, NEVER 'this might be the most unfair...' and never starting with 'i think i just' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
+        "- instagram_caption: lowercase, conversational, 2-3 short lines in the reference style: line 1 a desire hook (the outcome viewers want) in your own words, NEVER 'this might be the most unfair...' and never starting with 'i think i just' then one plain line on what it does, then 'obviously, i am only showing you this so you know exactly what to avoid.' No hashtags, no follow CTA, no link mentions (appended automatically).\n"
         "- hashtags: output between 4 and 7 relevant hashtags (each starting with #) tailored to this repo and script.\n"
         "- Keep each code_or_commands line under 52 characters and each visual_bullets item under 38 characters.\n"
         "- Pronounce repo names naturally in voiceover without slashes.\n\n"
@@ -303,7 +304,7 @@ async def _synthesize_one(text, filename):
     audio (close code 1006), especially from shared/cloud IPs, so a single
     attempt is not reliable enough for a scheduled pipeline.
     """
-    voices = [VOICE] + [v for v in FALLBACK_VOICES if v != VOICE]
+    voices = [VOICE] * 2 + [v for v in FALLBACK_VOICES if v != VOICE]  # exhaust primary voice first
     last_error = None
     for voice in voices:
         for attempt in range(3):
@@ -334,15 +335,14 @@ async def _synthesize_one(text, filename):
 
 
 async def _synthesize_beats(storyboard):
-    beats = [
-        ("hook.mp3", storyboard["hook"]["voiceover"]),
-        ("before.mp3", storyboard["before"]["voiceover"]),
-        ("after.mp3", storyboard["after"]["voiceover"]),
-        ("outro.mp3", storyboard["outro"]["voiceover"]),
-    ]
-    for filename, text in beats:
-        await _synthesize_one(text.strip(), filename)
-        await asyncio.sleep(1)  # be gentle with the TTS endpoint between beats
+    # ONE synthesis for the entire script in the initial voice. Per-beat files
+    # let a fallback voice sneak into later beats (voice changed after
+    # "Apparently..."), which Priji flagged. Fallback now applies to the
+    # whole reel or not at all, so the voice never changes mid-script.
+    full_text = " ".join(
+        storyboard[b]["voiceover"].strip() for b in ("hook", "before", "after", "outro")
+    )
+    await _synthesize_one(full_text, FULL_VOICE_FILE)
 
 
 def _fmt_ass_time(sec):
@@ -403,40 +403,7 @@ def generate_audio():
         storyboard = json.load(f)
 
     asyncio.run(_synthesize_beats(storyboard))
-
-    hook_dur = _get_media_duration("hook.mp3")
-    before_dur = _get_media_duration("before.mp3")
-    after_dur = _get_media_duration("after.mp3")
-    outro_dur = _get_media_duration("outro.mp3")
-
-    subprocess.run(
-        [
-            "ffmpeg", "-y",
-            "-i", "hook.mp3",
-            "-i", "before.mp3",
-            "-i", "after.mp3",
-            "-i", "outro.mp3",
-            "-filter_complex", "[0:a][1:a][2:a][3:a]concat=n=4:v=0:a=1[a]",
-            "-map", "[a]",
-            "-c:a", "libmp3lame",
-            "-q:a", "2",
-            FULL_VOICE_FILE,
-        ],
-        check=True,
-    )
-
     total_dur = _get_media_duration(FULL_VOICE_FILE)
-    timings = {
-        "hook": round(hook_dur, 3),
-        "before": round(before_dur, 3),
-        "after": round(after_dur, 3),
-        "outro": round(outro_dur, 3),
-        "switch_time": round(hook_dur + before_dur, 3),
-        "outro_start": round(hook_dur + before_dur + after_dur, 3),
-        "total": round(total_dur, 3),
-    }
-    with open(TIMINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(timings, f, indent=2)
 
     print("    Running faster-whisper (base/CPU) for word-level timestamps...")
     model = WhisperModel("base", device="cpu", compute_type="int8")
@@ -460,6 +427,22 @@ def generate_audio():
     if words and abs(len(script_words) - len(words)) <= max(3, len(words) // 10):
         for word, script_word in zip(words, script_words):
             word["text"] = script_word
+
+    # Beat boundaries from word timestamps + each beat's script word count
+    counts = [len(storyboard[b]["voiceover"].split()) for b in ("hook", "before", "after", "outro")]
+    bounds, acc = [], 0
+    for c in counts[:-1]:
+        acc += c
+        bounds.append(words[min(acc, len(words) - 1)]["start"] if words else total_dur * acc / max(1, sum(counts)))
+    hook_dur, before_dur, after_dur = bounds[0], bounds[1] - bounds[0], bounds[2] - bounds[1]
+    timings = {
+        "hook": round(hook_dur, 3), "before": round(before_dur, 3),
+        "after": round(after_dur, 3), "outro": round(total_dur - bounds[2], 3),
+        "switch_time": round(bounds[1], 3), "outro_start": round(bounds[2], 3),
+        "total": round(total_dur, 3),
+    }
+    with open(TIMINGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(timings, f, indent=2)
 
     _write_ass_subtitles(words, OUTPUT_ASS)
     print(f"✅ Voiceover ({total_dur:.2f}s) & {OUTPUT_ASS} generated.")
@@ -888,6 +871,204 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
     return hf_dir
 
 
+
+def _build_remotion_project(storyboard, timings, final_dur):
+    """Remotion project for all slides/bullets/cards (Priji request 2026-12-22).
+
+    Presenter loop + hook title + repo card + HOW IT WORKS bullets +
+    GET STARTED terminal/bullets + outro, animated with Remotion springs.
+    Rendered headless in Actions; HyperFrames remains only as fallback.
+    """
+    import json as _json
+    rdir = os.path.abspath("remotion_project")
+    if os.path.exists(rdir):
+        shutil.rmtree(rdir)
+    os.makedirs(os.path.join(rdir, "src"))
+    os.makedirs(os.path.join(rdir, "public"))
+    shutil.copy2("repo_screen.png", os.path.join(rdir, "public", "repo_screen.png"))
+    presenter_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "presenter.mp4")
+    if os.path.exists(presenter_src):
+        shutil.copy2(presenter_src, os.path.join(rdir, "public", "presenter.mp4"))
+    else:
+        import base64 as _b64
+        from presenter_data import PRESENTER_MP4_B64
+        with open(os.path.join(rdir, "public", "presenter.mp4"), "wb") as _f:
+            _f.write(_b64.b64decode(PRESENTER_MP4_B64))
+    for name in ("before.mp4", "after.mp4"):
+        if os.path.exists(name):
+            shutil.copy2(name, os.path.join(rdir, "public", name))
+
+    props = {
+        "hookTitle": (storyboard.get("hook_title") or storyboard["hook"]["badge_text"]).upper(),
+        "repoName": storyboard["repo_name"],
+        "beforeBullets": storyboard["before"]["visual_bullets"][:3],
+        "afterBullets": storyboard["after"]["visual_bullets"][:3],
+        "codeLines": storyboard["after"]["code_or_commands"][:5],
+        "isCli": bool(storyboard.get("is_cli_tool") and os.path.exists("before.mp4")),
+        "hookDur": timings["hook"], "beforeDur": timings["before"],
+        "afterDur": timings["after"], "outroDur": round(timings["outro"] + 0.7, 3),
+        "finalDur": final_dur,
+    }
+    with open(os.path.join(rdir, "props.json"), "w") as f:
+        _json.dump(props, f)
+
+    pkg = {"name": "tech-nuggetz-remotion", "private": True, "version": "1.0.0",
+           "dependencies": {"@remotion/cli": "4.0.290", "remotion": "4.0.290",
+                            "react": "18.3.1", "react-dom": "18.3.1"}}
+    with open(os.path.join(rdir, "package.json"), "w") as f:
+        _json.dump(pkg, f, indent=2)
+
+    with open(os.path.join(rdir, "src", "index.jsx"), "w") as f:
+        f.write("import {registerRoot} from 'remotion';\nimport {Root} from './Root';\nregisterRoot(Root);\n")
+
+    root_jsx = r"""
+import React from 'react';
+import {Composition, AbsoluteFill, Sequence, Img, OffthreadVideo, staticFile,
+        useCurrentFrame, useVideoConfig, spring, interpolate} from 'remotion';
+
+const FPS = 30;
+const sec = (s) => Math.round(s * FPS);
+
+const SlideUp = ({delay = 0, children, style}) => {
+  const frame = useCurrentFrame(); const {fps} = useVideoConfig();
+  const p = spring({frame: frame - delay, fps, config: {damping: 16, stiffness: 140}});
+  return <div style={{transform: `translateY(${interpolate(p, [0, 1], [70, 0])}px) scale(${interpolate(p, [0, 1], [0.95, 1])})`,
+    opacity: p, ...style}}>{children}</div>;
+};
+
+const Card = ({children, accent = '#dc2626'}) => (
+  <div style={{width: 940, borderRadius: 30, border: `3px solid ${accent}`,
+    background: 'rgba(8,6,6,0.92)', boxShadow: '0 28px 70px rgba(0,0,0,0.6)',
+    padding: '34px 40px', color: '#f8fafc', fontFamily: 'Liberation Sans, sans-serif'}}>
+    {children}
+  </div>
+);
+
+const Bullets = ({items, color}) => (
+  <div style={{display: 'flex', flexDirection: 'column', gap: 18, marginTop: 10}}>
+    {items.map((b, i) => (
+      <SlideUp key={i} delay={8 + i * 9}>
+        <div style={{display: 'flex', alignItems: 'center', gap: 18, fontSize: 40, fontWeight: 700}}>
+          <span style={{width: 18, height: 18, borderRadius: 9, background: color, flexShrink: 0}} />
+          <span>{b}</span>
+        </div>
+      </SlideUp>
+    ))}
+  </div>
+);
+
+const Scene = ({children}) => (
+  <AbsoluteFill style={{justifyContent: 'flex-end', alignItems: 'center', paddingBottom: 340}}>
+    {children}
+  </AbsoluteFill>
+);
+
+const Reel = (props) => {
+  const frame = useCurrentFrame();
+  const zoom = interpolate(frame, [0, sec(props.finalDur)], [1.04, 1.13]);
+  const hookF = sec(props.hookDur), beforeF = sec(props.beforeDur),
+        afterF = sec(props.afterDur), outroF = sec(props.outroDur);
+  return (
+    <AbsoluteFill style={{background: '#0a0505', overflow: 'hidden'}}>
+      <AbsoluteFill>
+        <OffthreadVideo src={staticFile('presenter.mp4')} muted loop
+          style={{width: '100%', height: '100%', objectFit: 'cover',
+                  transform: `scale(${zoom})`, transformOrigin: '50% 38%'}} />
+      </AbsoluteFill>
+      <AbsoluteFill style={{background: 'linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.05) 30%, rgba(0,0,0,0.18) 62%, rgba(0,0,0,0.72) 100%)'}} />
+
+      <Sequence from={0} durationInFrames={hookF}>
+        <AbsoluteFill style={{alignItems: 'center'}}>
+          <SlideUp delay={3} style={{marginTop: 88, width: 980}}>
+            <div style={{textAlign: 'center', fontSize: 80, fontWeight: 900, lineHeight: 1.05,
+              color: '#fff', textTransform: 'uppercase',
+              textShadow: '0 6px 0 rgba(0,0,0,0.85), 0 14px 44px rgba(0,0,0,0.8)'}}>
+              {props.hookTitle}
+            </div>
+          </SlideUp>
+        </AbsoluteFill>
+        <Scene>
+          <SlideUp delay={12}>
+            <div style={{width: 940, borderRadius: 30, overflow: 'hidden',
+              border: '3px solid rgba(220,38,38,0.7)', background: 'rgba(8,6,6,0.9)'}}>
+              <Img src={staticFile('repo_screen.png')}
+                style={{width: '100%', height: 470, objectFit: 'cover', objectPosition: 'top'}} />
+              <div style={{padding: '20px 28px', fontFamily: 'monospace', fontSize: 32,
+                fontWeight: 700, color: '#fca5a5'}}>github.com/{props.repoName}</div>
+            </div>
+          </SlideUp>
+        </Scene>
+      </Sequence>
+
+      <Sequence from={hookF} durationInFrames={beforeF}>
+        <Scene>
+          <SlideUp>
+            <Card>
+              <div style={{fontSize: 38, fontWeight: 800, letterSpacing: 2, marginBottom: 18}}>HOW IT WORKS</div>
+              {props.isCli
+                ? <OffthreadVideo src={staticFile('before.mp4')} muted
+                    style={{width: '100%', height: 480, objectFit: 'cover', borderRadius: 18}} />
+                : <Bullets items={props.beforeBullets} color="#ef4444" />}
+            </Card>
+          </SlideUp>
+        </Scene>
+      </Sequence>
+
+      <Sequence from={hookF + beforeF} durationInFrames={afterF}>
+        <Scene>
+          <SlideUp>
+            <Card accent="#16a34a">
+              <div style={{fontSize: 38, fontWeight: 800, letterSpacing: 2, marginBottom: 18}}>GET STARTED</div>
+              {props.isCli
+                ? <OffthreadVideo src={staticFile('after.mp4')} muted
+                    style={{width: '100%', height: 480, objectFit: 'cover', borderRadius: 18}} />
+                : <React.Fragment>
+                    <div style={{background: '#0f172a', borderRadius: 18, padding: '24px 28px',
+                      fontFamily: 'monospace', fontSize: 32, color: '#86efac', lineHeight: 1.5}}>
+                      {props.codeLines.map((l, i) => <div key={i}>$ {l}</div>)}
+                    </div>
+                    <Bullets items={props.afterBullets} color="#22c55e" />
+                  </React.Fragment>}
+            </Card>
+          </SlideUp>
+        </Scene>
+      </Sequence>
+
+      <Sequence from={hookF + beforeF + afterF} durationInFrames={outroF}>
+        <Scene>
+          <SlideUp>
+            <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24}}>
+              <div style={{width: 940, height: 430, borderRadius: 30, overflow: 'hidden',
+                border: '3px solid rgba(220,38,38,0.7)', background: '#fff'}}>
+                <Img src={staticFile('repo_screen.png')}
+                  style={{width: '100%', height: '100%', objectFit: 'contain'}} />
+              </div>
+              <div style={{background: '#dc2626', color: '#fff', fontSize: 38, fontWeight: 800,
+                letterSpacing: 1, padding: '20px 48px', borderRadius: 999}}>
+                FOLLOW TECH NUGGETZ
+              </div>
+            </div>
+          </SlideUp>
+        </Scene>
+      </Sequence>
+    </AbsoluteFill>
+  );
+};
+
+export const Root = () => (
+  <Composition id="Reel" component={Reel} width={1080} height={1920} fps={FPS}
+    durationInFrames={sec(45)}
+    calculateMetadata={({props}) => ({durationInFrames: sec(props.finalDur)})}
+    defaultProps={{hookTitle: 'HOOK', repoName: 'owner/repo', beforeBullets: [],
+      afterBullets: [], codeLines: [], isCli: false, hookDur: 5, beforeDur: 14,
+      afterDur: 14, outroDur: 9, finalDur: 42}} />
+);
+"""
+    with open(os.path.join(rdir, "src", "Root.jsx"), "w") as f:
+        f.write(root_jsx)
+    return rdir
+
+
 def _synthesize_sfx_and_lofi(total_dur):
     sr = 44100
     if not os.path.exists("whoosh.wav"):
@@ -931,7 +1112,7 @@ def _synthesize_sfx_and_lofi(total_dur):
 
 
 def assemble_video():
-    print("[5] Rendering HyperFrames motion graphics & polishing with FFmpeg...")
+    print("[5] Rendering Remotion slides/bullets & polishing with FFmpeg...")
     with open(STORYBOARD_FILE, "r", encoding="utf-8") as f:
         storyboard = json.load(f)
     with open(TIMINGS_FILE, "r", encoding="utf-8") as f:
@@ -944,13 +1125,23 @@ def assemble_video():
     fade_start = round(max(0.1, final_dur - fade_dur), 3)
     switch_t = round(timings["hook"] + timings["before"], 3)
 
-    hf_dir = _build_hyperframes_project(storyboard, timings, final_dur)
     hf_raw_abs = os.path.abspath(HF_RAW_VIDEO)
-    subprocess.run(
-        ["npx", "--yes", "hyperframes", "render", "--output", hf_raw_abs, "--fps", "30"],
-        cwd=hf_dir,
-        check=True,
-    )
+    try:
+        rdir = _build_remotion_project(storyboard, timings, final_dur)
+        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=rdir, check=True)
+        subprocess.run(
+            ["npx", "remotion", "render", "src/index.jsx", "Reel", hf_raw_abs,
+             "--props=props.json", "--codec=h264", "--crf=18"],
+            cwd=rdir, check=True,
+        )
+        print("    Slides/bullets rendered with Remotion.")
+    except Exception as exc:
+        print(f"    ⚠️ Remotion render failed ({exc}); falling back to HyperFrames.")
+        hf_dir = _build_hyperframes_project(storyboard, timings, final_dur)
+        subprocess.run(
+            ["npx", "--yes", "hyperframes", "render", "--output", hf_raw_abs, "--fps", "30"],
+            cwd=hf_dir, check=True,
+        )
 
     _synthesize_sfx_and_lofi(final_dur)
     switch_ms = max(0, int((switch_t - 0.15) * 1000))
