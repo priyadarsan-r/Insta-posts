@@ -872,6 +872,22 @@ def _build_hyperframes_project(storyboard, timings, final_dur):
 
 
 
+def _ass_word_starts():
+    """Subtitle phrase start times (seconds) from the ASS file, for
+    syncing presenter head movement to speech."""
+    starts = []
+    try:
+        with open(OUTPUT_ASS, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("Dialogue:"):
+                    t = line.split(",")[1].strip()
+                    h, m, sec = t.split(":")
+                    starts.append(round(int(h) * 3600 + int(m) * 60 + float(sec), 3))
+    except Exception:
+        pass
+    return starts
+
+
 def _build_remotion_project(storyboard, timings, final_dur):
     """Remotion project for all slides/bullets/cards (Priji request 2026-12-22).
 
@@ -908,6 +924,7 @@ def _build_remotion_project(storyboard, timings, final_dur):
         "hookDur": timings["hook"], "beforeDur": timings["before"],
         "afterDur": timings["after"], "outroDur": round(timings["outro"] + 0.7, 3),
         "finalDur": final_dur,
+        "wordStarts": _ass_word_starts(),
     }
     with open(os.path.join(rdir, "props.json"), "w") as f:
         _json.dump(props, f)
@@ -923,7 +940,7 @@ def _build_remotion_project(storyboard, timings, final_dur):
 
     root_jsx = r"""
 import React from 'react';
-import {Composition, AbsoluteFill, Sequence, Img, OffthreadVideo, staticFile,
+import {Composition, AbsoluteFill, Sequence, Loop, Img, OffthreadVideo, staticFile,
         useCurrentFrame, useVideoConfig, spring, interpolate} from 'remotion';
 
 const FPS = 30;
@@ -966,14 +983,28 @@ const Scene = ({children}) => (
 const Reel = (props) => {
   const frame = useCurrentFrame();
   const zoom = interpolate(frame, [0, sec(props.finalDur)], [1.04, 1.13]);
+  // Talking sync: small head nod on each spoken phrase + gentle sway,
+  // so it reads as the character delivering the script.
+  const t = frame / FPS;
+  const starts = props.wordStarts || [];
+  let pulse = 0;
+  for (const ws of starts) {
+    const dt = t - ws;
+    if (dt >= 0 && dt < 0.28) pulse = Math.max(pulse, Math.sin((dt / 0.28) * Math.PI));
+  }
+  const bob = Math.sin(t * 2.1) * 3 + pulse * 7;
+  const tilt = Math.sin(t * 0.9) * 0.5 + pulse * 0.4;
   const hookF = sec(props.hookDur), beforeF = sec(props.beforeDur),
         afterF = sec(props.afterDur), outroF = sec(props.outroDur);
   return (
     <AbsoluteFill style={{background: '#0a0505', overflow: 'hidden'}}>
       <AbsoluteFill>
-        <OffthreadVideo src={staticFile('presenter.mp4')} muted loop
-          style={{width: '100%', height: '100%', objectFit: 'cover',
-                  transform: `scale(${zoom})`, transformOrigin: '50% 38%'}} />
+        <Loop durationInFrames={sec(10)}>
+          <OffthreadVideo src={staticFile('presenter.mp4')} muted
+            style={{width: '100%', height: '100%', objectFit: 'cover',
+                    transform: `scale(${zoom}) translateY(${bob}px) rotate(${tilt}deg)`,
+                    transformOrigin: '50% 38%'}} />
+        </Loop>
       </AbsoluteFill>
       <AbsoluteFill style={{background: 'linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.05) 30%, rgba(0,0,0,0.18) 62%, rgba(0,0,0,0.72) 100%)'}} />
 
@@ -1061,7 +1092,7 @@ export const Root = () => (
     calculateMetadata={({props}) => ({durationInFrames: sec(props.finalDur)})}
     defaultProps={{hookTitle: 'HOOK', repoName: 'owner/repo', beforeBullets: [],
       afterBullets: [], codeLines: [], isCli: false, hookDur: 5, beforeDur: 14,
-      afterDur: 14, outroDur: 9, finalDur: 42}} />
+      afterDur: 14, outroDur: 9, finalDur: 42, wordStarts: []}} />
 );
 """
     with open(os.path.join(rdir, "src", "Root.jsx"), "w") as f:
