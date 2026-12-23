@@ -282,11 +282,11 @@ def script_problems(s, facts, used_keywords):
 def split_hook(hook, accent):
     """Opening title: the spoken words, with the highlighted one ending a short first line."""
     words = hook.strip().rstrip(".").split()
-    fits = [i for i in range(len(words) - 1) if len(" ".join(words[:i + 1])) <= 15] or [0]
+    fits = [i for i in range(len(words) - 1) if len(" ".join(words[:i + 1])) <= 17] or [0]
     wanted = [i for i in fits if words[i].strip(",?!").lower() == accent.strip(",.?!").lower()]
-    i = wanted[0] if wanted else fits[-1]
-    if i == 0 and len(fits) > 1:
-        i = 1
+    if not wanted or wanted[0] == 0:
+        wanted = [max(fits[1:] or fits, key=lambda i: len(words[i]))]
+    i = wanted[0]
     return {"top": " ".join(words[:i]), "accent": words[i], "bottom": " ".join(words[i + 1:])}
 
 
