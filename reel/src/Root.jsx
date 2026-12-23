@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Composition, Easing, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, Composition, Easing, Img, Sequence, Still, interpolate, spring, staticFile, useCurrentFrame} from 'remotion';
 import '@fontsource/anton';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
@@ -90,7 +90,7 @@ const Hook = ({scene, frames, length}) => {
 };
 
 // The recording in an app window, with a slow camera move
-const Footage = ({scene, length, index}) => {
+const Footage = ({scene, length, index, keyword}) => {
   const frame = useCurrentFrame();
   const {shot} = scene;
   const width = 968;
@@ -108,7 +108,7 @@ const Footage = ({scene, length, index}) => {
           boxShadow: '0 50px 120px rgba(0,0,0,.75), 0 0 0 2px rgba(255,255,255,.14)'}}>
           <div style={{height: 58, display: 'flex', alignItems: 'center', gap: 12, padding: '0 24px'}}>
             {['#ff5f57', '#febc2e', '#28c840'].map((c) => <i key={c} style={{width: 16, height: 16, flexShrink: 0, borderRadius: 9, background: c}} />)}
-            <span style={{marginLeft: 14, color: '#a99f98', font: `500 25px ${MONO}`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}>{shot.title}</span>
+            <span style={{marginLeft: 14, color: '#a99f98', font: `500 25px ${MONO}`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}>comment “{keyword}” for the link</span>
           </div>
           <div style={{height, overflow: 'hidden', background: '#fff'}}>
             <Img src={staticFile(`${shot.id}/${pad(current)}.jpg`)} style={{width, display: 'block', transform: `scale(${drift})`, transformOrigin: '50% 30%'}} />
@@ -162,27 +162,59 @@ const Stamp = ({scene}) => {
   );
 };
 
-// All closing lines share one shot, so it is rendered once and the buttons change over it
-const End = ({scenes, name, frames, length}) => {
+// Both closing lines share one shot, so the keyword stays on screen until the end
+const End = ({scenes, keyword, frames, length}) => {
   const frame = useCurrentFrame();
   const start = scenes[0].from;
   const p = pop(frame, 2);
-  const active = [...scenes].reverse().find((s) => frame >= toFrame(s.from - start));
+  const follow = toFrame(scenes[scenes.length - 1].from - start);
   return (
     <>
       <Presenter frames={frames} from={1.02} to={1.12} dark={0.55} offset={40} length={length} />
-      <div style={{...titleStyle, top: 240, fontSize: fit(name, 190), opacity: Math.min(1, p * 3), transform: `scale(${1.35 - 0.35 * p})`}}>{name}</div>
-      {scenes.filter((s) => s.cta && s === active).map((s) => (
-        <Sequence key={s.cta} from={toFrame(s.from - start)}>
-          {s.cta === 'save' ? (
-            <Tag y={1130} background={INK} color="#120a0a">
-              <svg width="44" height="54" viewBox="0 0 20 25"><path d="M2 1h16v22l-8-6-8 6z" fill={RED} /></svg>
-              Save this for later
-            </Tag>
-          ) : <Tag y={1130}>Follow @tech_nuggetz</Tag>}
-        </Sequence>
-      ))}
+      <div style={{...titleStyle, top: 226, fontSize: 120}}>Comment</div>
+      <div style={{...titleStyle, top: 362, fontSize: fit(keyword, 230), color: RED, opacity: Math.min(1, p * 3), transform: `scale(${1.35 - 0.35 * p})`}}>{keyword}</div>
+      {frame < follow ? (
+        <Tag y={1130} delay={14} background={INK} color="#120a0a">
+          <svg width="50" height="50" viewBox="0 0 24 24"><path d="M21.5 2.5L2.5 9.7l7.3 3.2 8-6.6-6.4 8.2 3.4 7z" fill={RED} /></svg>
+          I’ll DM you the link
+        </Tag>
+      ) : <Sequence from={follow}><Tag y={1130}>Follow @tech_nuggetz</Tag></Sequence>}
     </>
+  );
+};
+
+// Thumbnail. The profile grid crops it to the middle 3:4, so everything that matters is between y 240 and 1680
+const Cover = ({cover}) => {
+  const {title, accent, shot} = cover;
+  const words = title.split(' ');
+  const lines = [];
+  for (const word of words) {
+    const last = lines[lines.length - 1];
+    if (last && last.join(' ').length + word.length < 11) last.push(word);
+    else lines.push([word]);
+  }
+  const size = Math.min(270, 620 / (lines.length * 1.04), ...lines.map((l) => fit(l.join(' '), 270)));
+  const marked = words.findIndex((w) => w.toLowerCase() === accent.toLowerCase());
+  let n = -1;
+  return (
+    <AbsoluteFill style={{background: NIGHT}}>
+      <Img src={staticFile('presenter/0060.jpg')} style={{position: 'absolute', width: 1080, height: 1920, transform: 'translateY(-250px) scale(1.12)', transformOrigin: '50% 36%', filter: 'brightness(1.25) contrast(1.08)'}} />
+      <AbsoluteFill style={{background: 'linear-gradient(180deg, rgba(5,3,3,.1) 0%, rgba(5,3,3,0) 30%, rgba(5,3,3,.86) 46%, #0b0707 70%)'}} />
+      <div style={{position: 'absolute', left: 120, top: 1330, width: 840, height: Math.min(620, 840 * shot.ratio), borderRadius: 34, overflow: 'hidden', transform: 'rotate(-4deg)', background: '#fff',
+        boxShadow: `0 0 0 8px ${INK}, 0 0 140px rgba(255,48,48,.65)`}}>
+        <Img src={staticFile(`${shot.id}/${pad(shot.kind === 'clip' ? (shot.first + shot.last) / 2 : shot.first)}.jpg`)} style={{width: 840, display: 'block'}} />
+      </div>
+      <div style={{...titleStyle, top: 670, height: 620, display: 'flex', flexDirection: 'column', justifyContent: 'center', fontSize: size, lineHeight: 1.04}}>
+        {lines.map((line) => (
+          <div key={line.join(' ')}>
+            {line.map((word, k) => {
+              n += 1;
+              return <span key={word} style={{color: n === marked ? RED : INK}}>{word}{k < line.length - 1 ? ' ' : ''}</span>;
+            })}
+          </div>
+        ))}
+      </div>
+    </AbsoluteFill>
   );
 };
 
@@ -227,7 +259,7 @@ const Captions = ({scenes}) => {
 
 const VIEWS = {hook: Hook, footage: Footage, turn: Turn, stars: Stars, stamp: Stamp};
 
-const Reel = ({scenes, total, name, presenterFrames}) => {
+const Reel = ({scenes, total, keyword, presenterFrames}) => {
   const frame = useCurrentFrame();
   const body = scenes.filter((s) => s.kind !== 'end');
   const ending = scenes.filter((s) => s.kind === 'end');
@@ -242,13 +274,13 @@ const Reel = ({scenes, total, name, presenterFrames}) => {
         const View = VIEWS[scene.kind];
         return (
           <Sequence key={scene.from} from={from} durationInFrames={length}>
-            {View ? <View scene={scene} frames={presenterFrames} length={length} index={index} />
+            {View ? <View scene={scene} keyword={keyword} frames={presenterFrames} length={length} index={index} />
               : <Presenter frames={presenterFrames} from={1.3} to={1.42} y={60} offset={150} length={length} />}
           </Sequence>
         );
       })}
       <Sequence from={endStart}>
-        <End scenes={ending} name={name} frames={presenterFrames} length={toFrame(total) - endStart} />
+        <End scenes={ending} keyword={keyword} frames={presenterFrames} length={toFrame(total) - endStart} />
       </Sequence>
       <Captions scenes={scenes} />
       {flash === undefined ? null : <AbsoluteFill style={{background: '#fff', opacity: [0.22, 0.1, 0.04][flash]}} />}
@@ -257,8 +289,12 @@ const Reel = ({scenes, total, name, presenterFrames}) => {
   );
 };
 
+const EMPTY = {scenes: [], total: 1, keyword: '', cover: {title: '', accent: '', shot: {id: '', first: 0, ratio: 1}}, presenterFrames: 1};
+
 export const Root = () => (
-  <Composition id="Reel" component={Reel} width={1080} height={1920} fps={FPS} durationInFrames={FPS}
-    defaultProps={{scenes: [], total: 1, name: '', presenterFrames: 1}}
-    calculateMetadata={({props}) => ({durationInFrames: toFrame(props.total)})} />
+  <>
+    <Composition id="Reel" component={Reel} width={1080} height={1920} fps={FPS} durationInFrames={FPS} defaultProps={EMPTY}
+      calculateMetadata={({props}) => ({durationInFrames: toFrame(props.total)})} />
+    <Still id="Cover" component={Cover} width={1080} height={1920} defaultProps={EMPTY} />
+  </>
 );

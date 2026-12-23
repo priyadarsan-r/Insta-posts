@@ -18,7 +18,8 @@ from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
 from reel_script import (
     FACT_CHECK_PROMPT, JARGON, SCORE_PROMPT, SCRIPT_PROMPT, FactCheck, ReelScript, RepoScores, add_homepages,
-    build_scenes, choose_repo, claims, fetch_repo_facts, script_problems, style_problems,
+    build_scenes, choose_repo, claims, fetch_repo_facts, script_problems,
+    secret_names, style_problems,
 )
 
 # --- SECRETS & CONFIG ---
@@ -31,6 +32,7 @@ REPOS_FILE = "repos.json"
 MAX_CANDIDATES = 40
 STORYBOARD_FILE = "storyboard.json"
 OUTPUT_VIDEO = "final_reel.mp4"
+OUTPUT_COVER = "cover.jpg"
 REEL_DIR = "reel"
 BUILD_DIR = "build"
 SHOTS_DIR = os.path.join(BUILD_DIR, "shots")
@@ -70,7 +72,7 @@ def _ensure_excel_and_load_seen(excel_path=EXCEL_FILE):
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Posted Repos"
-        ws.append(["Repo Name", "URL", "Description", "Posted At (UTC)"])
+        ws.append(["Repo Name", "URL", "Description", "Posted At (UTC)", "Comment Keyword"])
         wb.save(excel_path)
         return set()
 
@@ -84,7 +86,19 @@ def _ensure_excel_and_load_seen(excel_path=EXCEL_FILE):
     return seen
 
 
-def _append_repo_to_excel(repo_name, url="", description="", excel_path=EXCEL_FILE):
+def _used_keywords(excel_path=EXCEL_FILE):
+    """Comment keywords of earlier Reels. Reusing one could send viewers the wrong link."""
+    used = set()
+    if os.path.exists(excel_path):
+        wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+        for row in wb.active.iter_rows(min_row=2, values_only=True):
+            if row and row[0]:
+                used.add(str(row[4]).upper() if len(row) > 4 and row[4] else _repo_keyword(row[0]))
+        wb.close()
+    return used
+
+
+def _append_repo_to_excel(repo_name, url="", description="", keyword="", excel_path=EXCEL_FILE):
     seen = _ensure_excel_and_load_seen(excel_path)
     norm = repo_name.strip().lower()
     if norm in seen:
@@ -92,11 +106,13 @@ def _append_repo_to_excel(repo_name, url="", description="", excel_path=EXCEL_FI
         return
     wb = openpyxl.load_workbook(excel_path)
     ws = wb.active
+    ws["E1"] = "Comment Keyword"
     ws.append([
         repo_name,
         url or f"https://github.com/{repo_name}",
         description,
         datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        keyword,
     ])
     wb.save(excel_path)
     print(f"    Recorded {repo_name} in {excel_path}.")
@@ -170,13 +186,14 @@ def generate_script():
     repo = choose_repo(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)
     facts = fetch_repo_facts(repo)
 
-    prompt = SCRIPT_PROMPT.format(**{**facts, "license": facts["license"] or "unknown",
+    used_keywords = _used_keywords()
+    prompt = SCRIPT_PROMPT.format(**{**facts, "used_keywords": ", ".join(sorted(used_keywords)) or "none", "license": facts["license"] or "unknown",
                                      "jargon": ", ".join(sorted(JARGON))})
     problems, usable = [], None
     for _ in range(6):
         retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
         script = _gemini_json(client, prompt + retry_note, ReelScript)
-        misfits, style = script_problems(script), style_problems(script)
+        misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
         if not misfits:
             check = _gemini_json(client, FACT_CHECK_PROMPT.format(
                 **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script))), FactCheck)
@@ -196,7 +213,9 @@ def generate_script():
         "facts": {k: v for k, v in facts.items() if k != "readme"},
         "instagram_caption": script.instagram_caption,
         "hashtags": script.hashtags,
-        "spoken_name": script.spoken_name,
+        "keyword": script.keyword.upper(),
+        "cover": {"title": script.cover_title, "accent": script.cover_accent},
+        "secret_names": secret_names(facts, script.product_name),
         "scenes": build_scenes(script, facts),
     }
     _save_storyboard(storyboard)
@@ -222,6 +241,11 @@ def generate_audio():
     scenes = storyboard["scenes"]
     total = synthesize_voice(scenes, VOICE_FILE)
 
+    for scene in scenes:  # subtitles show the keyword exactly as it should be typed
+        for word in scene["words"] if scene.get("cta") == "comment" else []:
+            if word["t"].strip(",").upper() == storyboard["keyword"]:
+                word["t"] = word["t"].upper()
+
     # Each picture changes just before its line is spoken
     for scene, following in zip(scenes, scenes[1:] + [None]):
         scene["from"] = 0 if scene is scenes[0] else round(scene["start"] - 0.07, 3)
@@ -245,7 +269,7 @@ def generate_audio():
 def capture_visuals():
     print("[4] Recording the project...")
     storyboard = _load_storyboard()
-    shots = capture_shots(storyboard["facts"], SHOTS_DIR)
+    shots = capture_shots(storyboard["facts"], storyboard["secret_names"], SHOTS_DIR)
     assign_footage(storyboard["scenes"], shots)
     _save_storyboard(storyboard)
     print(f"✅ {len(shots)} shot(s) recorded.")
@@ -264,6 +288,12 @@ def _write_presenter_frames(folder):
     return len(os.listdir(folder))
 
 
+def _cover_shot(scenes):
+    """The clearest picture of the product: a README demo if there is one, else the first recording."""
+    shots = [s["shot"] for s in scenes if s["kind"] == "footage"]
+    return next((s for s in shots if s["kind"] == "clip"), shots[0])
+
+
 def assemble_video():
     print("[5] Rendering the Reel...")
     storyboard = _load_storyboard()
@@ -273,7 +303,8 @@ def assemble_video():
     props = {
         "scenes": storyboard["scenes"],
         "total": storyboard["total"],
-        "name": storyboard["spoken_name"],
+        "keyword": storyboard["keyword"],
+        "cover": {**storyboard["cover"], "shot": _cover_shot(storyboard["scenes"])},
         "presenterFrames": _write_presenter_frames(os.path.join(public, "presenter")),
     }
     props_path = os.path.abspath(os.path.join(BUILD_DIR, "props.json"))
@@ -281,16 +312,19 @@ def assemble_video():
         json.dump(props, f, ensure_ascii=False)
 
     raw_video = os.path.abspath(os.path.join(BUILD_DIR, "raw.mp4"))
-    command = ["npx", "remotion", "render", "src/index.jsx", "Reel", raw_video, f"--props={props_path}",
-               "--codec=h264", "--crf=16", "--image-format=jpeg", "--jpeg-quality=92", "--log=warn"]
+    options = [f"--props={props_path}", "--image-format=jpeg", "--jpeg-quality=92", "--log=warn"]
     if os.environ.get("CHROME_PATH"):
-        command.append(f"--browser-executable={os.environ['CHROME_PATH']}")
-    subprocess.run(command, cwd=REEL_DIR, check=True)
+        options.append(f"--browser-executable={os.environ['CHROME_PATH']}")
+    remotion = ["npx", "remotion"]
+    subprocess.run([*remotion, "render", "src/index.jsx", "Reel", raw_video, "--codec=h264", "--crf=16", *options],
+                   cwd=REEL_DIR, check=True)
+    subprocess.run([*remotion, "still", "src/index.jsx", "Cover", os.path.abspath(OUTPUT_COVER), *options],
+                   cwd=REEL_DIR, check=True)
     subprocess.run(mix_command(raw_video, VOICE_FILE, MUSIC_FILE, EFFECTS_FILE, OUTPUT_VIDEO, storyboard["total"]), check=True)
     print(f"✅ Reel rendered: {OUTPUT_VIDEO}")
 
     facts = storyboard["facts"]
-    _append_repo_to_excel(facts["name"], f"https://github.com/{facts['name']}", facts["description"])
+    _append_repo_to_excel(facts["name"], f"https://github.com/{facts['name']}", facts["description"], storyboard["keyword"])
 
 
 def _repo_keyword(repo_name):
@@ -327,7 +361,7 @@ def _format_instagram_caption(storyboard):
         prose_lines = [f"Stop doing this the slow way — meet {repo_name}."]
 
     prose_lines = prose_lines[:2]
-    keyword = _repo_keyword(repo_name)
+    keyword = storyboard.get("keyword") or _repo_keyword(repo_name)
     cta_lines = [
         f'💬 Comment "{keyword}" for this tool • 🔗 Repo link in bio',
         "🚀 Follow @tech_nuggetz — 4 free GitHub tools a day",
@@ -408,10 +442,12 @@ def publish_video():
         caption = _format_instagram_caption(sb)
     print(f"    Instagram Caption:\n{caption}")
 
-    container_id = None
-    for video_url in _upload_video_urls(OUTPUT_VIDEO):
-        print("    Creating Instagram Container...")
-        res = requests.post(
+    # A cover problem must never stop a post. Without one, Instagram shows the hook title.
+    cover_url = next(_upload_video_urls(OUTPUT_COVER), None) if os.path.exists(OUTPUT_COVER) else None
+
+    def create_container(video_url, cover_url):
+        cover = {"cover_url": cover_url} if cover_url else {"thumb_offset": "1000"}
+        return requests.post(
             f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media",
             data={
                 "media_type": "REELS",
@@ -419,9 +455,19 @@ def publish_video():
                 "caption": caption,
                 "share_to_feed": "true",
                 "access_token": IG_ACCESS_TOKEN,
+                **cover,
             },
             timeout=60,
         ).json()
+
+    container_id = None
+    for video_url in _upload_video_urls(OUTPUT_VIDEO):
+        print("    Creating Instagram Container...")
+        res = create_container(video_url, cover_url)
+        if "id" not in res and cover_url:
+            print(f"    Cover was not accepted ({res}); continuing without it.")
+            cover_url = None
+            res = create_container(video_url, None)
         if "id" not in res:
             print(f"    Container failed for {video_url}: {res}; trying next host...")
             continue
@@ -438,7 +484,8 @@ def publish_video():
                 container_id = cid
                 break
             if status == "ERROR":
-                print("    Meta processing ERROR for this host; trying next host...")
+                print("    Meta processing ERROR for this host; trying next host without the cover...")
+                cover_url = None
                 break
             print(f"    Status: {status} - Waiting 15s...")
             time.sleep(15)

@@ -36,10 +36,10 @@ jobs:
           cache: npm
           cache-dependency-path: reel/package-lock.json
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg, Tesseract & Fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libsndfile1
+          sudo apt-get install -y ffmpeg libsndfile1 tesseract-ocr fonts-noto-cjk fonts-noto-color-emoji
 
       # ----------------------------------------------------
       # CACHE SETUP
@@ -98,4 +98,4 @@ jobs:
           TAG: reel-preview-pr-${{ github.event.pull_request.number }}
         run: |
           gh release delete "$TAG" --yes || true
-          gh release create "$TAG" final_reel.mp4 storyboard.json --draft --title "$TAG" --notes "Test Reel. Not posted to Instagram."
+          gh release create "$TAG" final_reel.mp4 cover.jpg storyboard.json --draft --title "$TAG" --notes "Test Reel. Not posted to Instagram."
