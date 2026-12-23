@@ -5,7 +5,7 @@ name: Reel Preview (never posts)
 # It has no Instagram secrets and does not touch posted_repos.xlsx.
 on:
   pull_request:
-    paths: ['*.py', 'reel/**', 'requirements.txt', '.github/workflows/preview.yml']
+    paths: ['*.py', '!comment_replies.py', 'reel/**', 'requirements.txt', '.github/workflows/preview.yml']
 
 concurrency:
   group: reel-preview
