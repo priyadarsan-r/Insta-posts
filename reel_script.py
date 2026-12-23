@@ -248,6 +248,10 @@ def script_problems(s, facts, used_keywords):
         problems.append("keyword must be one word of 4 to 10 letters")
     if s.keyword.upper() in used_keywords:
         problems.append(f"keyword {s.keyword} is already used, choose another")
+    hook = set(re.findall(r"\w+", f"{s.hook_voice} {s.hook_top} {s.hook_accent} {s.hook_bottom}".lower()))
+    title = re.findall(r"\w+", s.cover_title.lower())
+    if sum(word in hook for word in title) > len(title) / 2 or title[:1] == re.findall(r"\w+", s.hook_voice.lower())[:1]:
+        problems.append("cover_title repeats the hook; give it a different idea, such as a surprising result or a bold opinion")
     if s.cover_accent.lower() not in s.cover_title.lower().split():
         problems.append("cover_accent must be one word of cover_title")
 

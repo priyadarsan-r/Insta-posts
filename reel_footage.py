@@ -64,6 +64,11 @@ BLUR_NAMES = """(pattern) => {
         if ((img.alt + ' ' + img.src.split('/').pop()).search(secret) >= 0 && img.width < 500) img.classList.add('secret-name');
     }
 }"""
+# Share of letters outside the Latin alphabet. Viewers could not read such a page
+FOREIGN_SHARE = """() => {
+    const letters = document.body.innerText.match(/\\p{L}/gu) || [];
+    return letters.filter((c) => !/\\p{Script=Latin}/u.test(c)).length / Math.max(1, letters.length);
+}"""
 OCR_EVERY = 5
 
 
@@ -78,12 +83,14 @@ def _is_blank(path):
 def _record_page(browser, url, folder, secret, dark=False):
     """Scroll slowly through a page, taking one screenshot per frame."""
     page = browser.new_page(viewport={"width": VIEW_W, "height": VIEW_H}, device_scale_factor=SCALE,
-                            color_scheme="dark" if dark else "light")
+                            color_scheme="dark" if dark else "light", locale="en-US")
     try:
         resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
         if not resp or resp.status >= 400:
             raise RuntimeError(f"page answered {resp.status if resp else 'nothing'}")
         page.wait_for_timeout(4000)
+        if page.evaluate(FOREIGN_SHARE) > 0.3:
+            raise RuntimeError("page is not in English")
         page.add_style_tag(content=HIDE_OVERLAYS + BLUR_LOGOS)
         page.evaluate(BLUR_NAMES, secret)
         # GitHub pages start at the README instead of the file list; no page scrolls into its footer

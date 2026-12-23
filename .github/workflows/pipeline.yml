@@ -26,10 +26,10 @@ jobs:
           cache: npm
           cache-dependency-path: reel/package-lock.json
 
-      - name: Install FFmpeg & Tesseract
+      - name: Install FFmpeg, Tesseract & Fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libsndfile1 tesseract-ocr
+          sudo apt-get install -y ffmpeg libsndfile1 tesseract-ocr fonts-noto-cjk fonts-noto-color-emoji
 
       # ----------------------------------------------------
       # CACHE SETUP
