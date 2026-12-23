@@ -21,7 +21,8 @@ IG_USER_ID = os.environ.get("IG_USER_ID")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 EXCEL_FILE = "posted_repos.xlsx"
 STATE_FILE = "replies_state/handled.json"
-NEEDED = ("instagram_basic", "instagram_manage_comments", "instagram_manage_messages", "pages_read_engagement")
+NEEDED = ("instagram_basic", "instagram_manage_comments", "instagram_manage_messages", "pages_read_engagement",
+          "pages_show_list", "pages_messaging", "pages_manage_metadata", "business_management")
 # Instagram refuses a private reply to a comment older than 7 days
 REPLY_WINDOW = timedelta(days=6, hours=23)
 MAX_MEDIA = 100
@@ -188,10 +189,23 @@ def check():
     except GraphError as exc:
         notice(f"Permissions could not be listed: {exc}")
     try:
+        info = graph("GET", "debug_token", IG_ACCESS_TOKEN, input_token=IG_ACCESS_TOKEN)["data"]
+        expires = info.get("expires_at")
+        notice(f"Token: type {info.get('type')}, "
+               + (f"expires {datetime.fromtimestamp(expires, timezone.utc):%Y-%m-%d}" if expires else "no expiry date"))
+    except GraphError as exc:
+        notice(f"Token details unavailable: {exc}")
+    try:
         token, how = page_token()
+        notice(f"Pages in the list: {sum(1 for _ in pages('me/accounts', IG_ACCESS_TOKEN, 50, fields='id'))}")
         notice(f"Page access: {'yes' if token else 'NO'} ({how})")
     except GraphError as exc:
         notice(f"Page access: NO ({exc})")
+    try:  # DM access, shown without opening any conversation
+        graph("GET", f"{IG_USER_ID}/conversations", IG_ACCESS_TOKEN, platform="instagram", fields="id", limit=1)
+        notice("DM access with this token: yes")
+    except GraphError as exc:
+        notice(f"DM access with this token: NO ({exc})")
     try:
         wanted, stats = find_requests(IG_ACCESS_TOKEN, datetime.now(timezone.utc), {})
         notice(f"{stats['reels']} Reels with a comment word, {stats['comments']} comments in the last 7 days, "
