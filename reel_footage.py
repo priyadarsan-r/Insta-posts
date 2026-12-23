@@ -46,6 +46,10 @@ BLUR_NAMES = """(pattern) => {
     while (walker.nextNode()) if (walker.currentNode.data.search(secret) >= 0) nodes.push(walker.currentNode);
     for (const node of nodes) {
         if (!node.parentElement || ['SCRIPT', 'STYLE'].includes(node.parentElement.tagName)) continue;
+        // Gradient text is painted by the element around it, so that element has to be blurred
+        for (let el = node.parentElement, i = 0; el && i < 3; el = el.parentElement, i++) {
+            if (getComputedStyle(el).webkitBackgroundClip === 'text') el.classList.add('secret-name');
+        }
         const parts = document.createDocumentFragment();
         let last = 0;
         for (const match of node.data.matchAll(secret)) {
