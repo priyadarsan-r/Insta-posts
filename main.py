@@ -17,8 +17,8 @@ from google.genai import types
 from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
 from reel_script import (
-    JARGON, SCORE_PROMPT, SCRIPT_PROMPT, ReelScript, RepoScores, add_homepages, build_scenes, choose_repo,
-    fetch_repo_facts, script_problems, style_problems,
+    FACT_CHECK_PROMPT, JARGON, SCORE_PROMPT, SCRIPT_PROMPT, FactCheck, ReelScript, RepoScores, add_homepages,
+    build_scenes, choose_repo, claims, fetch_repo_facts, script_problems, style_problems,
 )
 
 # --- SECRETS & CONFIG ---
@@ -178,13 +178,17 @@ def generate_script():
         script = _gemini_json(client, prompt + retry_note, ReelScript)
         misfits, style = script_problems(script), style_problems(script)
         if not misfits:
+            check = _gemini_json(client, FACT_CHECK_PROMPT.format(
+                **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script))), FactCheck)
+            misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
+        if not misfits:
             usable = script
             if not style:
                 break
         problems = misfits + style
         print(f"    Script needs another try: {problems}")
     if usable is None:
-        raise RuntimeError(f"Script still does not fit the format: {problems}")
+        raise RuntimeError(f"No usable, fact-checked script: {problems}")
     script = usable
 
     storyboard = {

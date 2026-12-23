@@ -25,6 +25,7 @@ HIDE_OVERLAYS = """
 [class*="intercom" i],[id*="crisp" i],iframe[title*="chat" i],
 [id*="carbon" i],[class*="carbon" i],[class*="adsbygoogle" i],[id^="google_ads" i],iframe[src*="ads" i],[class~="ad" i],[class~="ads" i]{display:none!important}
 ::-webkit-scrollbar{display:none}html{scroll-behavior:auto!important}
+.Layout-sidebar{display:none!important}.Layout{display:block!important}
 """
 
 
@@ -55,9 +56,14 @@ def _record_page(browser, url, folder, dark=False):
             return [Math.max(0, (first || 0) - 70), Math.min(limit, ...footers) - innerHeight];
         }""")
         distance = max(0, min(end - start, 1800))
+        inner_scroll = distance < 100  # the page scrolls inside a panel, or not at all
+        page.mouse.move(VIEW_W / 2, VIEW_H / 2)
         for i in range(SCROLL_FRAMES):
             p = i / (SCROLL_FRAMES - 1)
-            page.evaluate("y => window.scrollTo(0, y)", start + distance * p * p * (3 - 2 * p))
+            if inner_scroll:
+                page.mouse.wheel(0, 8)
+            else:
+                page.evaluate("y => window.scrollTo(0, y)", start + distance * p * p * (3 - 2 * p))
             page.screenshot(path=os.path.join(folder, f"{i:04d}.jpg"), type="jpeg", quality=90)
             if i == 0 and _is_blank(os.path.join(folder, "0000.jpg")):
                 raise RuntimeError("page is blank")
