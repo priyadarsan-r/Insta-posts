@@ -19,10 +19,11 @@ VIEW_W, VIEW_H, SCALE = 800, 940, 1.5
 SCROLL_FRAMES = 150
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
 README_HOSTS = ("raw.githubusercontent.com", "github.com", "user-images.githubusercontent.com")
-# Cookie and chat overlays would cover the recording
+# Cookie banners, chat bubbles and other companies' ads do not belong in the recording
 HIDE_OVERLAYS = """
 [id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="onetrust" i],
-[class*="intercom" i],[id*="crisp" i],iframe[title*="chat" i]{display:none!important}
+[class*="intercom" i],[id*="crisp" i],iframe[title*="chat" i],
+[id*="carbon" i],[class*="carbon" i],[class*="adsbygoogle" i],[id^="google_ads" i],iframe[src*="ads" i],[class~="ad" i],[class~="ads" i]{display:none!important}
 ::-webkit-scrollbar{display:none}html{scroll-behavior:auto!important}
 """
 
@@ -45,16 +46,41 @@ def _record_page(browser, url, folder, dark=False):
             raise RuntimeError(f"page answered {resp.status if resp else 'nothing'}")
         page.wait_for_timeout(4000)
         page.add_style_tag(content=HIDE_OVERLAYS)
-        distance = page.evaluate("document.documentElement.scrollHeight - innerHeight")
-        distance = max(0, min(distance, 2400))
+        # GitHub pages start at the README instead of the file list; no page scrolls into its footer
+        start, end = page.evaluate("""() => {
+            const top = (el) => el ? el.getBoundingClientRect().top + scrollY : null;
+            const limit = document.documentElement.scrollHeight;
+            const footers = [...document.querySelectorAll('footer')].map(top).filter((y) => y > innerHeight);
+            const first = location.hostname === 'github.com' ? top(document.querySelector('article.markdown-body')) : 0;
+            return [Math.max(0, (first || 0) - 70), Math.min(limit, ...footers) - innerHeight];
+        }""")
+        distance = max(0, min(end - start, 1800))
         for i in range(SCROLL_FRAMES):
             p = i / (SCROLL_FRAMES - 1)
-            page.evaluate("y => window.scrollTo(0, y)", distance * p * p * (3 - 2 * p))
+            page.evaluate("y => window.scrollTo(0, y)", start + distance * p * p * (3 - 2 * p))
             page.screenshot(path=os.path.join(folder, f"{i:04d}.jpg"), type="jpeg", quality=90)
             if i == 0 and _is_blank(os.path.join(folder, "0000.jpg")):
                 raise RuntimeError("page is blank")
     finally:
         page.close()
+
+
+def _find_showcase(browser, home):
+    """A page on the same website that shows the product, such as examples or features."""
+    page = browser.new_page()
+    try:
+        page.goto(home, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(2000)
+        links = page.evaluate("[...document.querySelectorAll('a[href]')].map((a) => [a.innerText.trim().toLowerCase(), a.href])")
+    finally:
+        page.close()
+    host = urlparse(home).hostname
+    for wanted in ("demo", "examples", "gallery", "showcase", "templates", "features", "screenshots"):
+        for text, url in links:
+            clean = url.split("#")[0].rstrip("/")
+            if wanted in text and len(text) < 30 and urlparse(url).hostname == host and clean != home.split("#")[0].rstrip("/"):
+                return clean
+    return None
 
 
 def _readme_media(name):
@@ -139,6 +165,12 @@ def capture_shots(facts, out_dir):
             host = urlparse(home).hostname or ""
             if home.startswith(("https://", "http://")) and host != "github.com":
                 shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, home, d))
+                try:
+                    showcase = _find_showcase(browser, home)
+                except Exception:
+                    showcase = None
+                if showcase:
+                    shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, showcase, d))
             used = 0
             for url in media[:8]:
                 if used == 2:

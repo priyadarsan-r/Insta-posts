@@ -4,6 +4,7 @@ Gemini writes the creative lines. Everything that states a number or a licence
 is built here from the GitHub API, so the Reel cannot invent it.
 """
 import os
+import re
 
 import requests
 from pydantic import BaseModel, Field
@@ -15,8 +16,26 @@ OPEN_LICENSES = {
 }
 
 
-class RepoChoice(BaseModel):
+# Words that lose viewers who do not write code
+JARGON = {
+    "api", "apis", "assets", "backend", "cli", "compiled", "config", "css", "dependency", "dependencies", "deploy",
+    "docker", "framework", "frontend", "front-end", "html", "javascript", "js", "json", "kubernetes", "library",
+    "llm", "llms", "module", "npm", "package", "pipeline", "pip", "python", "repo", "repository", "runtime", "rust",
+    "sdk", "server", "servers", "terminal", "typescript", "ui", "yaml",
+}
+
+
+class RepoScore(BaseModel):
     repo_name: str = Field(description="Exact owner/repo name copied from the list.")
+    everyday_problem: int = Field(description="0 to 5: would a student or office worker recognise the problem it solves?")
+    visible_result: int = Field(description="0 to 5: can a non-coder see the result on screen within 3 seconds?")
+    surprise: int = Field(description="0 to 5: would someone say 'wait, that is free?' Old, famous developer tools score 0.")
+    use_without_coding: int = Field(description="0 to 5: can someone who does not code use it?")
+    harmful: bool = Field(description="True if its main use is deceiving, spying on or harming people.")
+
+
+class RepoScores(BaseModel):
+    scores: list[RepoScore]
 
 
 class Extra(BaseModel):
@@ -39,13 +58,10 @@ class ReelScript(BaseModel):
     hashtags: list[str] = Field(description="4 to 7 topic hashtags starting with #.")
 
 
-PICK_PROMPT = """Pick the one repo below that would make the best short Instagram Reel for ordinary users
-(students, creators, office workers, curious beginners; not AI engineers).
-Score each: solves a problem everyone recognises (+3), has something visual to show on screen such as an
-app, website or generated result (+3), replaces something people pay for (+2), useful on a normal phone or PC (+2).
-Reject ML research, model weights, training or serving infrastructure, obscure libraries, SDKs and devops,
-and anything whose main use is deceiving, spying on or harming people.
-If all are niche, take the one with the most everyday use.
+SCORE_PROMPT = """Score every repo below as the topic of a short Instagram Reel for ordinary people:
+students, creators, office workers and curious beginners. They do not write code.
+Be strict and use the whole range. Coding libraries, frameworks, SDKs, model weights and server tools score 0 or 1
+on everyday_problem and use_without_coding, however popular they are.
 
 Repos:
 {repos}"""
@@ -54,7 +70,21 @@ SCRIPT_PROMPT = """Write a fast, premium 30-second Instagram Reel about the GitH
 Tone: deadpan and dry, as if mildly offended that this exists. Short spoken sentences with contractions.
 Plain words a 15-year-old understands. No emojis, no markdown, no "hey guys", no "imagine".
 
+The viewer does not write code. Talk about what they get, never how it is built.
+
+An example of the quality wanted, for a drawing app (copy its rhythm, not its words or claims):
+hook_voice: Stop paying for whiteboard apps. / top: Stop / accent: paying / bottom: for whiteboard apps
+reveal_voice: This one is free.
+reaction_voice: And honestly? It should not be this good.
+demo_voice: You open it, and you just draw. / Boxes. Arrows. Half-finished ideas. / And it all comes out looking hand drawn.
+extras: Your whole team can draw on the same board. Live. (Draw together) / And nobody else can read it. (End-to-end encrypted)
+save_voice: Save this, before you pay for another whiteboard.
+
 Rules:
+- The hook names a pain or a wish the viewer already has, as a command, a question or a bold statement.
+- reveal_voice pays off the hook. Never explain with "It is a tool that" or "It is a framework".
+- Each demo line shows one thing the viewer does or gets. Vary how the lines start. At most one may start with "You".
+- Banned words, spoken or on screen: {jargon}.
 - Every claim must be supported by the description or README below. Never invent features, prices, user counts or
   comparisons. Say "free" only if the README or licence supports it.
 - Do not mention star counts or the licence, do not ask for comments and do not promise a link. Those parts are added later.
@@ -100,6 +130,46 @@ def fetch_repo_facts(repo):
     except Exception as exc:
         print(f"    ⚠️ README unavailable: {exc}")
     return facts
+
+
+def choose_repo(repos, scores):
+    """Best total wins. A project with its own website has better footage, so that counts too."""
+    by_name = {r["name"].lower(): r for r in repos}
+    ranked = []
+    for score in scores:
+        repo = by_name.get(score.repo_name.strip().lower())
+        if repo and not score.harmful:
+            total = (score.everyday_problem * 2 + score.visible_result * 2 + score.surprise
+                     + score.use_without_coding * 2 + (3 if repo.get("homepage") else 0))
+            ranked.append((total, repo))
+    if not ranked:
+        raise RuntimeError("No suitable repo among today's trending projects.")
+    ranked.sort(key=lambda item: -item[0])
+    print("    Ranking: " + ", ".join(f"{r['name']} {t}" for t, r in ranked[:5]))
+    return ranked[0][1]
+
+
+def add_homepages(repos):
+    for repo in repos:
+        try:
+            repo["homepage"] = _github(f"/repos/{repo['name']}").json().get("homepage") or ""
+        except Exception as exc:
+            print(f"    ⚠️ Website of {repo['name']} unavailable: {exc}")
+
+
+def style_problems(s):
+    """Lines that fit but would bore or lose viewers. Worth a retry, not worth skipping a post."""
+    problems = []
+    spoken = [s.hook_voice, s.reveal_voice, s.reaction_voice, *s.demo_voice, *[e.voice for e in s.extras], s.save_voice]
+    shown = [s.hook_top, s.hook_accent, s.hook_bottom, *[e.label for e in s.extras]]
+    used = {w for text in spoken + shown for w in re.findall(r"[a-z-]+", text.lower())} & JARGON
+    if used:
+        problems.append(f"replace these words with plain ones: {', '.join(sorted(used))}")
+    if sum(line.lower().startswith("you ") for line in s.demo_voice) > 1:
+        problems.append("more than one demo_voice line starts with 'You'")
+    if re.match(r"(it is|it's|this is) an? ", s.reveal_voice.lower()):
+        problems.append("reveal_voice explains instead of paying off the hook")
+    return problems
 
 
 def script_problems(s):

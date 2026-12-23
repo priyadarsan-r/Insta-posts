@@ -17,7 +17,8 @@ from google.genai import types
 from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
 from reel_script import (
-    PICK_PROMPT, SCRIPT_PROMPT, ReelScript, RepoChoice, build_scenes, fetch_repo_facts, script_problems,
+    JARGON, SCORE_PROMPT, SCRIPT_PROMPT, ReelScript, RepoScores, add_homepages, build_scenes, choose_repo,
+    fetch_repo_facts, script_problems, style_problems,
 )
 
 # --- SECRETS & CONFIG ---
@@ -27,6 +28,7 @@ IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 
 EXCEL_FILE = "posted_repos.xlsx"
 REPOS_FILE = "repos.json"
+MAX_CANDIDATES = 40
 STORYBOARD_FILE = "storyboard.json"
 OUTPUT_VIDEO = "final_reel.mp4"
 REEL_DIR = "reel"
@@ -143,9 +145,9 @@ def fetch_repos():
                 continue
             repos.append(item)
             collected_names.add(key)
-            if len(repos) >= 12:
+            if len(repos) >= MAX_CANDIDATES:
                 break
-        if len(repos) >= 12:
+        if len(repos) >= MAX_CANDIDATES:
             break
 
     if not repos:
@@ -163,22 +165,27 @@ def generate_script():
         repos = json.load(f)
 
     client = genai.Client(api_key=GEMINI_API_KEY)
-    choice = _gemini_json(client, PICK_PROMPT.format(repos=json.dumps(repos, indent=2, ensure_ascii=False)), RepoChoice)
-    by_name = {r["name"].lower(): r for r in repos}
-    repo = by_name.get(choice.repo_name.strip().lower()) or repos[0]
+    listing = json.dumps(repos, indent=2, ensure_ascii=False)
+    add_homepages(repos)
+    repo = choose_repo(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)
     facts = fetch_repo_facts(repo)
 
-    prompt = SCRIPT_PROMPT.format(**{**facts, "license": facts["license"] or "unknown"})
-    problems = []
-    for _ in range(4):
+    prompt = SCRIPT_PROMPT.format(**{**facts, "license": facts["license"] or "unknown",
+                                     "jargon": ", ".join(sorted(JARGON))})
+    problems, usable = [], None
+    for _ in range(6):
         retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
         script = _gemini_json(client, prompt + retry_note, ReelScript)
-        problems = script_problems(script)
-        if not problems:
-            break
+        misfits, style = script_problems(script), style_problems(script)
+        if not misfits:
+            usable = script
+            if not style:
+                break
+        problems = misfits + style
         print(f"    Script needs another try: {problems}")
-    else:
+    if usable is None:
         raise RuntimeError(f"Script still does not fit the format: {problems}")
+    script = usable
 
     storyboard = {
         "repo_name": repo["name"],
