@@ -1,0 +1,9 @@
+__pycache__/
+venv/
+models/
+build/
+reel/node_modules/
+repos.json
+storyboard.json
+final_reel.mp4
+reel/public/

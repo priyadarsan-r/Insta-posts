@@ -1,0 +1,11 @@
+requests
+beautifulsoup4
+google-genai
+pydantic
+openpyxl
+numpy
+soundfile
+pillow
+edge-tts
+kokoro-onnx==0.6.1
+playwright
