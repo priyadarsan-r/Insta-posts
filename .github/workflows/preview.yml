@@ -1,0 +1,101 @@
+name: Reel Preview (never posts)
+
+# Makes a Reel with the code in a pull request and saves it as a draft release,
+# which only people with write access to this repository can see.
+# It has no Instagram secrets and does not touch posted_repos.xlsx.
+on:
+  pull_request:
+    paths: ['*.py', 'reel/**', 'requirements.txt', '.github/workflows/preview.yml']
+
+concurrency:
+  group: reel-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: reel/package-lock.json
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libsndfile1
+
+      # ----------------------------------------------------
+      # CACHE SETUP
+      # ----------------------------------------------------
+      - name: Cache Python Venv
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: venv
+          key: venv-${{ runner.os }}-py311-${{ hashFiles('requirements.txt') }}
+
+      - name: Cache Voice Model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: kokoro-v1.0
+
+      - name: Install Python Dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          python -m venv venv
+          venv/bin/python -m pip install --upgrade pip
+          venv/bin/pip install -r requirements.txt
+
+      - name: Install Reel Renderer
+        working-directory: reel
+        run: npm ci --no-audit --no-fund
+
+      # ----------------------------------------------------
+      # PIPELINE EXECUTION (SEPARATED STEPS)
+      # ----------------------------------------------------
+      - name: Step 1 - Fetch Trending Repos
+        run: venv/bin/python main.py fetch
+
+      - name: Step 2 - Generate Script
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: venv/bin/python main.py script
+
+      - name: Step 3 - Synthesize Voice & Music
+        run: venv/bin/python main.py audio
+
+      - name: Step 4 - Capture Visuals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: venv/bin/python main.py visuals
+
+      - name: Step 5 - Render Final Video
+        run: venv/bin/python main.py video
+
+      - name: Save Preview as Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: reel-preview-pr-${{ github.event.pull_request.number }}
+        run: |
+          gh release delete "$TAG" --yes || true
+          gh release create "$TAG" final_reel.mp4 storyboard.json --draft --title "$TAG" --notes "Test Reel. Not posted to Instagram."

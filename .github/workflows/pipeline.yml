@@ -19,40 +19,44 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Setup Node.js (for HyperFrames)
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: reel/package-lock.json
 
-      - name: Install HyperFrames CLI
-        run: npm install -g hyperframes
-
-      - name: Install System Utilities (FFmpeg, Charm VHS & Fonts)
+      - name: Install FFmpeg
         run: |
-          sudo mkdir -p /etc/apt/keyrings
-          curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --yes --dearmor -o /etc/apt/keyrings/charm.gpg
-          echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
           sudo apt-get update
-          sudo apt-get install -y ffmpeg vhs ttyd fonts-liberation fonts-dejavu-core libsndfile1
+          sudo apt-get install -y ffmpeg libsndfile1
 
       # ----------------------------------------------------
       # CACHE SETUP
       # ----------------------------------------------------
-      - name: Cache Python Venv & Whisper Models
+      - name: Cache Python Venv
         id: cache-deps
         uses: actions/cache@v4
         with:
-          path: |
-            venv
-            ~/.cache/huggingface
-          key: env-cache-${{ runner.os }}-${{ hashFiles('main.py') }}
+          path: venv
+          key: venv-${{ runner.os }}-py311-${{ hashFiles('requirements.txt') }}
+
+      - name: Cache Voice Model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: kokoro-v1.0
 
       - name: Install Python Dependencies
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           python -m venv venv
           venv/bin/python -m pip install --upgrade pip
-          venv/bin/pip install requests beautifulsoup4 google-genai pydantic edge-tts faster-whisper numpy soundfile pillow openpyxl
+          venv/bin/pip install -r requirements.txt
+
+      - name: Install Reel Renderer
+        working-directory: reel
+        run: npm ci --no-audit --no-fund
 
       # ----------------------------------------------------
       # PIPELINE EXECUTION (SEPARATED STEPS)
@@ -73,12 +77,15 @@ jobs:
       - name: Step 2 - Generate Script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: venv/bin/python main.py script
 
-      - name: Step 3 - Synthesize Audio & Subtitles
+      - name: Step 3 - Synthesize Voice & Music
         run: venv/bin/python main.py audio
 
       - name: Step 4 - Capture Visuals
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: venv/bin/python main.py visuals
 
       - name: Step 5 - Render Final Video
