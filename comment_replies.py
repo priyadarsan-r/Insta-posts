@@ -21,8 +21,7 @@ IG_USER_ID = os.environ.get("IG_USER_ID")
 IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 EXCEL_FILE = "posted_repos.xlsx"
 STATE_FILE = "replies_state/handled.json"
-NEEDED = ("instagram_basic", "instagram_manage_comments", "instagram_manage_messages", "pages_read_engagement",
-          "pages_show_list", "pages_messaging", "pages_manage_metadata", "business_management")
+NEEDED = ("instagram_basic", "instagram_manage_comments", "instagram_manage_messages", "pages_read_engagement")
 # Instagram refuses a private reply to a comment older than 7 days
 REPLY_WINDOW = timedelta(days=6, hours=23)
 MAX_MEDIA = 100
@@ -39,9 +38,9 @@ class GraphError(RuntimeError):
         super().__init__(f"{error.get('type')} code={self.code} subcode={self.subcode}")
 
 
-def graph(method, path, token, **params):
+def graph(method, path, **params):
     """The token travels in a header, so no error message or log line can contain it."""
-    resp = requests.request(method, f"{GRAPH}/{path}", timeout=60, headers={"Authorization": f"Bearer {token}"},
+    resp = requests.request(method, f"{GRAPH}/{path}", timeout=60, headers={"Authorization": f"Bearer {IG_ACCESS_TOKEN}"},
                             **({"json": params} if method == "POST" else {"params": params}))
     data = resp.json()
     if "error" in data:
@@ -49,42 +48,15 @@ def graph(method, path, token, **params):
     return data
 
 
-def pages(path, token, limit, **params):
+def pages(path, limit, **params):
     after = None
     while True:
-        data = graph("GET", path, token, limit=limit, **params, **({"after": after} if after else {}))
+        data = graph("GET", path, limit=limit, **params, **({"after": after} if after else {}))
         yield from data.get("data", [])
         paging = data.get("paging", {})
         after = paging.get("cursors", {}).get("after")
         if not after or "next" not in paging:
             return
-
-
-def page_token():
-    """DMs go through the Facebook Page that the Instagram account belongs to. Returns (token, how it was found)."""
-    fields = "access_token,instagram_business_account"
-
-    def is_ours(page):
-        return (page.get("instagram_business_account") or {}).get("id") == IG_USER_ID
-
-    try:
-        if is_ours(graph("GET", "me", IG_ACCESS_TOKEN, fields="instagram_business_account")):
-            return IG_ACCESS_TOKEN, "it is a Page token"
-    except GraphError:
-        pass  # a person's token has no such field
-    for page in pages("me/accounts", IG_ACCESS_TOKEN, 50, fields=fields):
-        if is_ours(page) and page.get("access_token"):
-            return page["access_token"], "from the Page list"
-    # Tokens limited to chosen Pages may leave the list empty but still name the Pages
-    scopes = graph("GET", "debug_token", IG_ACCESS_TOKEN, input_token=IG_ACCESS_TOKEN)["data"].get("granular_scopes", [])
-    for target in sorted({t for s in scopes if s["scope"].startswith("pages_") for t in s.get("target_ids", [])}):
-        try:
-            page = graph("GET", target, IG_ACCESS_TOKEN, fields=fields)
-        except GraphError:
-            continue
-        if is_ours(page) and page.get("access_token"):
-            return page["access_token"], "from the token's own Pages"
-    return None, "not found"
 
 
 def posted_repos():
@@ -111,11 +83,11 @@ def parse_time(value):
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
 
 
-def find_requests(token, now, handled):
-    """Yield (comment id, project) for every unanswered comment that contains its Reel's word."""
+def find_requests(now, handled):
+    """List (comment id, project) for every unanswered comment that contains its Reel's word."""
     known = posted_repos()
     stats = {"reels": 0, "comments": 0}
-    media = pages(f"{IG_USER_ID}/media", token, 50, fields="caption,comments_count")
+    media = pages(f"{IG_USER_ID}/media", 50, fields="caption,comments_count")
     found = []
     for index, item in enumerate(media):
         if index >= MAX_MEDIA:
@@ -127,7 +99,7 @@ def find_requests(token, now, handled):
         if not item.get("comments_count"):
             continue
         keyword, repo = parsed
-        for comment in pages(f"{item['id']}/comments", token, 50, fields="text,timestamp,from"):
+        for comment in pages(f"{item['id']}/comments", 50, fields="text,timestamp,from"):
             if now - parse_time(comment["timestamp"]) > REPLY_WINDOW:
                 break  # newest first
             stats["comments"] += 1
@@ -154,15 +126,12 @@ def save_handled(handled, now):
 def send_links():
     now = datetime.now(timezone.utc)
     handled = load_handled()
-    token, _ = page_token()
-    if not token:
-        raise RuntimeError("The token gives no access to the Facebook Page of this Instagram account.")
-    wanted, stats = find_requests(IG_ACCESS_TOKEN, now, handled)
+    wanted, stats = find_requests(now, handled)
     sent = refused = 0
     try:
         for comment_id, repo in wanted[:MAX_SENDS]:
             try:
-                graph("POST", f"{IG_USER_ID}/messages", token, recipient={"comment_id": comment_id},
+                graph("POST", f"{IG_USER_ID}/messages", recipient={"comment_id": comment_id},
                       message={"text": f"Here's the link you asked for: https://github.com/{repo}"})
                 sent += 1
             except GraphError as exc:
@@ -184,30 +153,24 @@ def notice(text):
 def check():
     """Reads only. Reports what works without naming anyone."""
     try:
-        granted = {p["permission"] for p in pages("me/permissions", IG_ACCESS_TOKEN, 100) if p.get("status") == "granted"}
+        granted = {p["permission"] for p in pages("me/permissions", 100) if p.get("status") == "granted"}
         notice("Permissions: " + ", ".join(f"{p}={'yes' if p in granted else 'NO'}" for p in NEEDED))
     except GraphError as exc:
         notice(f"Permissions could not be listed: {exc}")
     try:
-        info = graph("GET", "debug_token", IG_ACCESS_TOKEN, input_token=IG_ACCESS_TOKEN)["data"]
+        info = graph("GET", "debug_token", input_token=IG_ACCESS_TOKEN)["data"]
         expires = info.get("expires_at")
         notice(f"Token: type {info.get('type')}, "
                + (f"expires {datetime.fromtimestamp(expires, timezone.utc):%Y-%m-%d}" if expires else "no expiry date"))
     except GraphError as exc:
         notice(f"Token details unavailable: {exc}")
-    try:
-        token, how = page_token()
-        notice(f"Pages in the list: {sum(1 for _ in pages('me/accounts', IG_ACCESS_TOKEN, 50, fields='id'))}")
-        notice(f"Page access: {'yes' if token else 'NO'} ({how})")
-    except GraphError as exc:
-        notice(f"Page access: NO ({exc})")
     try:  # DM access, shown without opening any conversation
-        graph("GET", f"{IG_USER_ID}/conversations", IG_ACCESS_TOKEN, platform="instagram", fields="id", limit=1)
-        notice("DM access with this token: yes")
+        graph("GET", f"{IG_USER_ID}/conversations", platform="instagram", fields="id", limit=1)
+        notice("DM access: yes")
     except GraphError as exc:
-        notice(f"DM access with this token: NO ({exc})")
+        notice(f"DM access: NO ({exc})")
     try:
-        wanted, stats = find_requests(IG_ACCESS_TOKEN, datetime.now(timezone.utc), {})
+        wanted, stats = find_requests(datetime.now(timezone.utc), {})
         notice(f"{stats['reels']} Reels with a comment word, {stats['comments']} comments in the last 7 days, "
                f"{len(wanted)} would get a DM")
     except GraphError as exc:
