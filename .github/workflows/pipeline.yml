@@ -26,10 +26,10 @@ jobs:
           cache: npm
           cache-dependency-path: reel/package-lock.json
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg & Tesseract
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libsndfile1
+          sudo apt-get install -y ffmpeg libsndfile1 tesseract-ocr
 
       # ----------------------------------------------------
       # CACHE SETUP
@@ -110,5 +110,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: instagram-reel
-          path: final_reel.mp4
+          path: |
+            final_reel.mp4
+            cover.jpg
           retention-days: 5

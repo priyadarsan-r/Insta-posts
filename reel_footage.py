@@ -3,17 +3,21 @@
 Each shot is a folder of numbered JPEG frames, which the Remotion project plays back.
 A shot that fails is skipped. The Reel is stopped only if none could be recorded.
 """
+import csv
 import glob
+import io
 import os
+import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
 from PIL import Image, ImageStat
 
-from reel_script import OPEN_LICENSES, _github
+from reel_script import OPEN_LICENSES, _github, name_pattern
 
 VIEW_W, VIEW_H, SCALE = 800, 940, 1.5
 SCROLL_FRAMES = 150
@@ -29,6 +33,40 @@ HIDE_OVERLAYS = """
 """
 
 
+# Logos usually show the name, so they are blurred along with every mention of it in the text
+BLUR_LOGOS = """
+header img,header svg,nav img,nav svg,[class*="logo" i],[id*="logo" i],img[alt*="logo" i],img[src*="logo" i],
+.secret-name{filter:blur(24px)!important}
+span.secret-name{filter:blur(12px)!important}
+"""
+BLUR_NAMES = """(pattern) => {
+    const secret = new RegExp(pattern, 'gi');
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) if (walker.currentNode.data.search(secret) >= 0) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+        if (!node.parentElement || ['SCRIPT', 'STYLE'].includes(node.parentElement.tagName)) continue;
+        const parts = document.createDocumentFragment();
+        let last = 0;
+        for (const match of node.data.matchAll(secret)) {
+            const span = document.createElement('span');
+            span.className = 'secret-name';
+            span.style.display = 'inline-block';
+            // Large blurred words can still be read, so the letters are swapped as well
+            span.textContent = [...match[0]].map((c, i) => 'nxosuzec'[(c.charCodeAt(0) * 7 + i * 3) % 8]).join('');
+            parts.append(node.data.slice(last, match.index), span);
+            last = match.index + match[0].length;
+        }
+        parts.append(node.data.slice(last));
+        node.replaceWith(parts);
+    }
+    for (const img of document.images) {
+        if ((img.alt + ' ' + img.src.split('/').pop()).search(secret) >= 0 && img.width < 500) img.classList.add('secret-name');
+    }
+}"""
+OCR_EVERY = 5
+
+
 def _frames(folder):
     return sorted(glob.glob(os.path.join(folder, "*.jpg")))
 
@@ -37,7 +75,7 @@ def _is_blank(path):
     return max(ImageStat.Stat(Image.open(path).convert("RGB")).stddev) < 6
 
 
-def _record_page(browser, url, folder, dark=False):
+def _record_page(browser, url, folder, secret, dark=False):
     """Scroll slowly through a page, taking one screenshot per frame."""
     page = browser.new_page(viewport={"width": VIEW_W, "height": VIEW_H}, device_scale_factor=SCALE,
                             color_scheme="dark" if dark else "light")
@@ -46,7 +84,8 @@ def _record_page(browser, url, folder, dark=False):
         if not resp or resp.status >= 400:
             raise RuntimeError(f"page answered {resp.status if resp else 'nothing'}")
         page.wait_for_timeout(4000)
-        page.add_style_tag(content=HIDE_OVERLAYS)
+        page.add_style_tag(content=HIDE_OVERLAYS + BLUR_LOGOS)
+        page.evaluate(BLUR_NAMES, secret)
         # GitHub pages start at the README instead of the file list; no page scrolls into its footer
         start, end = page.evaluate("""() => {
             const top = (el) => el ? el.getBoundingClientRect().top + scrollY : null;
@@ -126,17 +165,65 @@ def _save_media(url, folder):
         raise RuntimeError(f"picture is not usable ({first.width}x{first.height})")
 
 
+def _name_boxes(path, secret):
+    """Where the name can be read in a picture, found with OCR. Neighbouring words are joined first."""
+    # One thread each: several pictures are read at once, and tesseract's own threads would fight over the cores
+    out = subprocess.run(["tesseract", path, "-", "--psm", "11", "tsv"], capture_output=True, text=True, check=True,
+                         timeout=60, env={**os.environ, "OMP_THREAD_LIMIT": "1"}).stdout
+    rows = [r for r in csv.DictReader(io.StringIO(out), delimiter="\t", quoting=csv.QUOTE_NONE) if (r["text"] or "").strip()]
+    boxes = []
+    for i, first in enumerate(rows):
+        for count in (1, 2, 3):
+            group = rows[i:i + count]
+            if len(group) < count or any((r["block_num"], r["line_num"]) != (first["block_num"], first["line_num"]) for r in group):
+                break
+            if secret.search(" ".join(r["text"] for r in group)):
+                sides = [(int(r["left"]), int(r["top"]), int(r["left"]) + int(r["width"]), int(r["top"]) + int(r["height"])) for r in group]
+                boxes.append((min(b[0] for b in sides), min(b[1] for b in sides), max(b[2] for b in sides), max(b[3] for b in sides)))
+                break
+    return boxes
+
+
+def _hide_names(folder, secret, scrolling):
+    """Second check, for names inside pictures and videos: pixelate whatever OCR can still read."""
+    frames = _frames(folder)
+    samples = frames[::OCR_EVERY]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        found = list(pool.map(lambda f: _name_boxes(f, secret), samples))
+    margin = 60 if scrolling else 14  # a scrolled name moves between the frames that were read
+    hidden = 0
+    for i, path in enumerate(frames):
+        near = i // OCR_EVERY
+        boxes = found[near] + (found[near + 1] if near + 1 < len(found) else [])
+        if not boxes:
+            continue
+        with Image.open(path) as opened:
+            img = opened.convert("RGB")
+        for left, top, right, bottom in boxes:
+            area = (max(0, left - 14), max(0, top - margin), min(img.width, right + 14), min(img.height, bottom + margin))
+            block = max(16, int((bottom - top) * 0.8))  # blocks about as large as a letter
+            size = (area[2] - area[0], area[3] - area[1])
+            tiny = img.crop(area).resize((max(1, size[0] // block), max(1, size[1] // block)), Image.Resampling.BOX)
+            img.paste(tiny.resize(size, Image.Resampling.NEAREST), area)
+        img.save(path, quality=92)
+        hidden += 1
+    if hidden:
+        print(f"    Hid the name in {hidden} frames.")
+
+
 def _open_browser(playwright):
     path = os.environ.get("CHROME_PATH")
     return playwright.chromium.launch(executable_path=path) if path else playwright.chromium.launch(channel="chrome")
 
 
-def capture_shots(facts, out_dir):
-    """Record up to four shots, best first. Returns their folder, frame count and shape."""
+def capture_shots(facts, names, out_dir):
+    """Record up to four shots, best first, with the project's name hidden. Returns their folder, frame count and shape."""
     from playwright.sync_api import sync_playwright
 
     shutil.rmtree(out_dir, ignore_errors=True)
     shots = []
+    pattern = name_pattern(*names)
+    secret = re.compile(pattern, re.IGNORECASE)
 
     def shoot(kind, title, record):
         shot_id = f"shot{len(shots)}"
@@ -145,9 +232,10 @@ def capture_shots(facts, out_dir):
         os.makedirs(folder)
         try:
             record(folder)
+            _hide_names(folder, secret, scrolling=kind == "scroll")
             frames = _frames(folder)
             width, height = Image.open(frames[0]).size
-            shots.append({"id": shot_id, "kind": kind, "title": title, "frames": len(frames),
+            shots.append({"id": shot_id, "kind": kind, "frames": len(frames),
                           "width": width, "height": height})
             print(f"    Recorded {title} ({len(frames)} frames).")
             return True
@@ -170,20 +258,20 @@ def capture_shots(facts, out_dir):
             home = facts["homepage"]
             host = urlparse(home).hostname or ""
             if home.startswith(("https://", "http://")) and host != "github.com":
-                shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, home, d))
+                shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, home, d, pattern))
                 try:
                     showcase = _find_showcase(browser, home)
                 except Exception:
                     showcase = None
                 if showcase:
-                    shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, showcase, d))
+                    shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, showcase, d, pattern))
             used = 0
             for url in media[:8]:
                 if used == 2:
                     break
                 used += shoot("clip", name.split("/")[-1].lower(), lambda d, u=url: _save_media(u, d))
             if len(shots) < 3:
-                shoot("scroll", f"github.com/{name}", lambda d: _record_page(browser, f"https://github.com/{name}", d, dark=True))
+                shoot("scroll", f"github.com/{name}", lambda d: _record_page(browser, f"https://github.com/{name}", d, pattern, dark=True))
         finally:
             browser.close()
     if not shots:
@@ -205,5 +293,5 @@ def assign_footage(scenes, shots, fps=30):
             last = max(first, int((n + 1) * part) - 1)
             if shot["kind"] == "clip":  # a clip plays at its own speed
                 last = min(last, first + int((scene["to"] - scene["from"]) * fps))
-            scene["shot"] = {"id": shot["id"], "title": shot["title"], "first": first, "last": last,
+            scene["shot"] = {"id": shot["id"], "kind": shot["kind"], "first": first, "last": last,
                              "ratio": round(shot["height"] / shot["width"], 4)}
