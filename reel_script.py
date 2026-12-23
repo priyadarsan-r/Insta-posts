@@ -59,10 +59,8 @@ class ReelScript(BaseModel):
     keyword: str = Field(description="The one word viewers comment to get the link: a common word of 4 to 10 letters for the topic, e.g. 'PHOTOS'. Never the product's name or part of it.")
     cover_title: str = Field(description="Thumbnail title of 3 to 5 words, at most 30 characters, that makes people tap. Different words from the hook.")
     cover_accent: str = Field(description="The one word of cover_title to highlight, copied exactly.")
-    hook_voice: str = Field(description="Spoken hook, 4 to 9 words, understood by anyone with no context.")
-    hook_top: str = Field(description="First on-screen word(s) of the hook, at most 8 characters, e.g. 'Stop'.")
-    hook_accent: str = Field(description="The one on-screen word that is highlighted, at most 10 characters, e.g. 'paying'.")
-    hook_bottom: str = Field(description="Rest of the on-screen hook, at most 24 characters, e.g. 'for whiteboard apps'.")
+    hook_voice: str = Field(description="Spoken hook, 4 to 8 words and at most 45 characters. It is also the opening title on screen.")
+    hook_accent: str = Field(description="The one word among the first three of hook_voice to highlight on screen, e.g. 'paying'.")
     reveal_voice: str = Field(description="3 to 9 words that answer the hook while the product appears.")
     demo_voice: list[str] = Field(description="Exactly 3 sentences of 4 to 11 words: what you do with it, then what you get.")
     extras: list[Extra] = Field(description="Exactly 2 further capabilities, the more surprising one last.")
@@ -109,7 +107,7 @@ Plain words a 15-year-old understands. No emojis, no markdown, no "hey guys", no
 The viewer does not write code. Talk about what they get, never how it is built.
 
 An example of the quality wanted, for a drawing app (copy its rhythm, not its words or claims):
-hook_voice: Stop paying for whiteboard apps. / top: Stop / accent: paying / bottom: for whiteboard apps
+hook_voice: Stop paying for whiteboard apps. / hook_accent: paying
 reveal_voice: This one is free.
 demo_voice: You open it, and you just draw. / Boxes. Arrows. Half-finished ideas. / And it all comes out looking hand drawn.
 extras: Your whole team can draw on the same board. Live. (Draw together) / And nobody else can read it. (End-to-end encrypted)
@@ -123,7 +121,7 @@ Rules:
 - Every claim must be supported by the description or README below. Never invent features, prices, user counts or
   comparisons. Say "free" only if the README or licence supports it.
 - Do not mention star counts or the licence, do not ask for comments and do not promise a link. Those parts are added later.
-- hook_top + hook_accent + hook_bottom are exactly the words of hook_voice, in order, split in three. Keep hook_voice under 45 characters.
+- hook_voice is short: at most 45 characters.
 - The line "And somehow, it gets worse." is spoken between demo_voice and extras. Do not write it yourself.
 - Never write the product's name, its maker's name or its website in any line, label or title, except in product_name.
   Viewers comment the keyword to find out what it is, so keep them curious. Say "this", "it" or "this app".
@@ -203,12 +201,10 @@ def style_problems(s):
     """Lines that fit but would bore or lose viewers. Worth a retry, not worth skipping a post."""
     problems = []
     spoken = [s.hook_voice, s.reveal_voice, *s.demo_voice, *[e.voice for e in s.extras]]
-    shown = [s.hook_top, s.hook_accent, s.hook_bottom, s.cover_title, *[e.label for e in s.extras]]
+    shown = [s.cover_title, *[e.label for e in s.extras]]
     used = {w for text in spoken + shown for w in re.findall(r"[a-z-]+", text.lower())} & JARGON
     if used:
         problems.append(f"replace these words with plain ones: {', '.join(sorted(used))}")
-    if re.findall(r"[\w']+", s.hook_voice.lower()) != re.findall(r"[\w']+", f"{s.hook_top} {s.hook_accent} {s.hook_bottom}".lower()):
-        problems.append("hook_top + hook_accent + hook_bottom must be exactly the words of hook_voice, so keep hook_voice short")
     if sum(line.lower().startswith("you ") for line in s.demo_voice) > 1:
         problems.append("more than one demo_voice line starts with 'You'")
     if re.match(r"(it is|it's|this is) an? ", s.reveal_voice.lower()):
@@ -243,14 +239,14 @@ def script_problems(s, facts, used_keywords):
     """Lines that break the format. Fed back to Gemini for another try."""
     problems = []
     secret = re.compile(name_pattern(*secret_names(facts, s.product_name)), re.IGNORECASE)
-    for line in [*claims(s), s.hook_top, s.hook_accent, s.hook_bottom, s.keyword, *s.instagram_caption.splitlines()]:
+    for line in [*claims(s), s.keyword, *s.instagram_caption.splitlines()]:
         if secret.search(line):
             problems.append(f"this gives the project's name away: '{line}'")
     if not re.fullmatch(r"[A-Za-z]{4,10}", s.keyword):
         problems.append("keyword must be one word of 4 to 10 letters")
     if s.keyword.upper() in used_keywords:
         problems.append(f"keyword {s.keyword} is already used, choose another")
-    hook = set(re.findall(r"\w+", f"{s.hook_voice} {s.hook_top} {s.hook_accent} {s.hook_bottom}".lower()))
+    hook = set(re.findall(r"\w+", s.hook_voice.lower()))
     title = re.findall(r"\w+", s.cover_title.lower())
     if sum(word in hook for word in title) > len(title) / 2 or title[:1] == re.findall(r"\w+", s.hook_voice.lower())[:1]:
         problems.append("cover_title repeats the hook; give it a different idea, such as a surprising result or a bold opinion")
@@ -267,6 +263,7 @@ def script_problems(s, facts, used_keywords):
             problems.append(f"{label} must be 1 to {high} characters")
 
     words("hook_voice", s.hook_voice, 3, 11)
+    chars("hook_voice", s.hook_voice, 50)
     words("reveal_voice", s.reveal_voice, 2, 11)
     if len(s.demo_voice) != 3:
         problems.append("demo_voice needs exactly 3 sentences")
@@ -279,10 +276,18 @@ def script_problems(s, facts, used_keywords):
         chars(f"extras[{i}].label", extra.label, 24)
     chars("cover_title", s.cover_title, 32)
     words("cover_title", s.cover_title, 2, 6)
-    chars("hook_top", s.hook_top, 10)
-    chars("hook_accent", s.hook_accent, 12)
-    chars("hook_bottom", s.hook_bottom, 28)
     return problems
+
+
+def split_hook(hook, accent):
+    """Opening title: the spoken words, with the highlighted one ending a short first line."""
+    words = hook.strip().rstrip(".").split()
+    fits = [i for i in range(len(words) - 1) if len(" ".join(words[:i + 1])) <= 15] or [0]
+    wanted = [i for i in fits if words[i].strip(",?!").lower() == accent.strip(",.?!").lower()]
+    i = wanted[0] if wanted else fits[-1]
+    if i == 0 and len(fits) > 1:
+        i = 1
+    return {"top": " ".join(words[:i]), "accent": words[i], "bottom": " ".join(words[i + 1:])}
 
 
 def _star_scene(stars):
@@ -297,8 +302,7 @@ def _star_scene(stars):
 def build_scenes(s, facts):
     """Ordered scenes. Each has one spoken line and the pause that follows it."""
     scenes = [
-        {"kind": "hook", "voice": s.hook_voice, "top": s.hook_top, "accent": s.hook_accent,
-         "bottom": s.hook_bottom, "gap": 0.12},
+        {"kind": "hook", "voice": s.hook_voice, "gap": 0.12, **split_hook(s.hook_voice, s.hook_accent)},
         {"kind": "footage", "voice": s.reveal_voice, "gap": 0.22},
         {"kind": "presenter", "voice": REACTIONS[len(facts["name"]) % len(REACTIONS)], "gap": 0.30},
         *[{"kind": "footage", "voice": v, "gap": 0.15} for v in s.demo_voice[:3]],
