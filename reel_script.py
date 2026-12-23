@@ -123,7 +123,7 @@ Rules:
 - Every claim must be supported by the description or README below. Never invent features, prices, user counts or
   comparisons. Say "free" only if the README or licence supports it.
 - Do not mention star counts or the licence, do not ask for comments and do not promise a link. Those parts are added later.
-- hook_top + hook_accent + hook_bottom must read as one short sentence matching hook_voice.
+- hook_top + hook_accent + hook_bottom are exactly the words of hook_voice, in order, split in three. Keep hook_voice under 45 characters.
 - The line "And somehow, it gets worse." is spoken between demo_voice and extras. Do not write it yourself.
 - Never write the product's name, its maker's name or its website in any line, label or title, except in product_name.
   Viewers comment the keyword to find out what it is, so keep them curious. Say "this", "it" or "this app".
@@ -207,6 +207,8 @@ def style_problems(s):
     used = {w for text in spoken + shown for w in re.findall(r"[a-z-]+", text.lower())} & JARGON
     if used:
         problems.append(f"replace these words with plain ones: {', '.join(sorted(used))}")
+    if re.findall(r"[\w']+", s.hook_voice.lower()) != re.findall(r"[\w']+", f"{s.hook_top} {s.hook_accent} {s.hook_bottom}".lower()):
+        problems.append("hook_top + hook_accent + hook_bottom must be exactly the words of hook_voice, so keep hook_voice short")
     if sum(line.lower().startswith("you ") for line in s.demo_voice) > 1:
         problems.append("more than one demo_voice line starts with 'You'")
     if re.match(r"(it is|it's|this is) an? ", s.reveal_voice.lower()):
