@@ -60,11 +60,30 @@ def pages(path, token, limit, **params):
 
 
 def page_token():
-    """DMs go through the Facebook Page that the Instagram account belongs to."""
-    for page in pages("me/accounts", IG_ACCESS_TOKEN, 50, fields="access_token,instagram_business_account"):
-        if (page.get("instagram_business_account") or {}).get("id") == IG_USER_ID and page.get("access_token"):
-            return page["access_token"]
-    return None
+    """DMs go through the Facebook Page that the Instagram account belongs to. Returns (token, how it was found)."""
+    fields = "access_token,instagram_business_account"
+
+    def is_ours(page):
+        return (page.get("instagram_business_account") or {}).get("id") == IG_USER_ID
+
+    try:
+        if is_ours(graph("GET", "me", IG_ACCESS_TOKEN, fields="instagram_business_account")):
+            return IG_ACCESS_TOKEN, "it is a Page token"
+    except GraphError:
+        pass  # a person's token has no such field
+    for page in pages("me/accounts", IG_ACCESS_TOKEN, 50, fields=fields):
+        if is_ours(page) and page.get("access_token"):
+            return page["access_token"], "from the Page list"
+    # Tokens limited to chosen Pages may leave the list empty but still name the Pages
+    scopes = graph("GET", "debug_token", IG_ACCESS_TOKEN, input_token=IG_ACCESS_TOKEN)["data"].get("granular_scopes", [])
+    for target in sorted({t for s in scopes if s["scope"].startswith("pages_") for t in s.get("target_ids", [])}):
+        try:
+            page = graph("GET", target, IG_ACCESS_TOKEN, fields=fields)
+        except GraphError:
+            continue
+        if is_ours(page) and page.get("access_token"):
+            return page["access_token"], "from the token's own Pages"
+    return None, "not found"
 
 
 def posted_repos():
@@ -134,7 +153,7 @@ def save_handled(handled, now):
 def send_links():
     now = datetime.now(timezone.utc)
     handled = load_handled()
-    token = page_token()
+    token, _ = page_token()
     if not token:
         raise RuntimeError("The token gives no access to the Facebook Page of this Instagram account.")
     wanted, stats = find_requests(IG_ACCESS_TOKEN, now, handled)
@@ -169,7 +188,8 @@ def check():
     except GraphError as exc:
         notice(f"Permissions could not be listed: {exc}")
     try:
-        notice(f"Page access: {'yes' if page_token() else 'NO'}")
+        token, how = page_token()
+        notice(f"Page access: {'yes' if token else 'NO'} ({how})")
     except GraphError as exc:
         notice(f"Page access: NO ({exc})")
     try:
