@@ -212,6 +212,10 @@ def style_problems(s):
     return problems
 
 
+# Sites on these hosts are named by their first part, e.g. example.vercel.app
+APP_HOSTS = (".vercel.app", ".netlify.app", ".pages.dev", ".web.app", ".fly.dev", ".onrender.com", ".readthedocs.io")
+
+
 def name_pattern(*names):
     """Matches any of the names however they are spaced or hyphenated, e.g. Deep-Live-Cam and deeplivecam.
 
@@ -227,12 +231,23 @@ def name_pattern(*names):
     return "(?:" + "|".join(sorted(variants, key=len, reverse=True)) + ")" if variants else r"(?!)"
 
 
+def site_name(homepage):
+    """The website's own name: "example" for video.example.com, because "video" is a word the script needs."""
+    host = (urlparse(homepage).hostname or "").removeprefix("www.")
+    labels = host.split(".")
+    if len(labels) < 2 or host.endswith(("github.io", "github.com")):
+        return ""
+    if host.endswith(APP_HOSTS):
+        return labels[0]
+    if len(labels) > 2 and labels[-2] in ("co", "com", "net", "org", "ac"):  # example.co.uk
+        return labels[-3]
+    return labels[-2]
+
+
 def secret_names(facts, product_name):
     """Everything that would give the project away: product, repo, owner and website name."""
     owner, repo = facts["name"].split("/")
-    host = (urlparse(facts["homepage"]).hostname or "").removeprefix("www.")
-    site = host.split(".")[0] if host and not host.endswith(("github.io", "github.com")) else ""
-    return [n for n in dict.fromkeys([product_name, repo, owner, site]) if n]
+    return [n for n in dict.fromkeys([product_name, repo, owner, site_name(facts["homepage"])]) if n]
 
 
 def script_problems(s, facts, used_keywords):
