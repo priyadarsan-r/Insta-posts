@@ -1,0 +1,49 @@
+name: Comment Replies
+
+# Sends the project link by DM to people who comment a Reel's word.
+# On a pull request it only checks the token and counts comments. It sends nothing.
+on:
+  schedule:
+    - cron: '7-59/10 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths: ['comment_replies.py', '.github/workflows/replies.yml']
+
+# One run at a time, so nobody is answered twice
+concurrency:
+  group: comment-replies-${{ github.event_name == 'pull_request' && 'check' || 'send' }}
+
+permissions:
+  contents: read
+
+jobs:
+  replies:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --quiet requests openpyxl
+      - name: Restore answered comments
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: replies_state
+          key: replies-${{ github.run_id }}
+          restore-keys: replies-
+      - name: Check or send
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python comment_replies.py ${{ github.event_name == 'pull_request' && 'check' || 'send' }}
+      - name: Save answered comments
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: replies_state
+          key: replies-${{ github.run_id }}-${{ github.run_attempt }}
