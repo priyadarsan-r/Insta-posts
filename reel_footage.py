@@ -139,8 +139,21 @@ def _find_showcase(browser, home):
     return None
 
 
+def _is_advert(tag, url, owner):
+    """Sponsor banners and other people's projects sit among a README's pictures and would look like the project itself."""
+    parsed = urlparse(url)
+    path = parsed.path.lower()
+    if parsed.hostname in ("github.com", "raw.githubusercontent.com") and not path.startswith(("/user-attachments/", f"/{owner.lower()}/")):
+        return True
+    link, heading = tag.find_parent("a", href=True), tag.find_previous(["h1", "h2", "h3", "h4"])
+    return bool(
+        re.search(r"sponsor|backers", f"{path} {tag.get('alt', '')}", re.IGNORECASE)
+        or (heading and re.search(r"sponsor|backers|supporters|partners", heading.get_text(), re.IGNORECASE))
+        or (link and re.search(r"[?&](aff|ref|via|utm_\w+)=", link["href"])))
+
+
 def _readme_media(name):
-    """Demo images and clips in the README, animated ones first. Badges and logos are left out."""
+    """Demo images and clips in the README, animated ones first. Badges, logos and adverts are left out."""
     soup = BeautifulSoup(_github(f"/repos/{name}/readme", "application/vnd.github.html+json").text, "html.parser")
     base = f"https://raw.githubusercontent.com/{name}/HEAD/"
     found = []
@@ -149,7 +162,8 @@ def _readme_media(name):
         url = urljoin("https://github.com/" if src.startswith("/") else base, src)
         url = url.replace(f"github.com/{name}/blob/", f"github.com/{name}/raw/")
         path = urlparse(url).path.lower()
-        if urlparse(url).hostname not in README_HOSTS or path.endswith(".svg") or "badge" in path or "logo" in path:
+        if urlparse(url).hostname not in README_HOSTS or path.endswith(".svg") or "badge" in path or "logo" in path \
+                or _is_advert(tag, url, name.split("/")[0]):
             continue
         found.append((0 if tag.name == "video" or path.endswith((".gif", ".mp4", ".webm")) else 1, len(found), url))
     return list(dict.fromkeys(url for _, _, url in sorted(found)))
@@ -292,7 +306,9 @@ def capture_shots(facts, names, out_dir):
 
 def assign_footage(scenes, shots, fps=30):
     """Give each footage scene a shot and the part of it to play, so that no part repeats."""
-    footage = [s for s in scenes if s["kind"] == "footage"]
+    footage = [s for s in scenes if s["kind"] in ("hook", "footage")]
+    # The opening decides whether people stay, so it gets a demo that moves by itself if there is one
+    shots = sorted(shots, key=lambda s: not (s["kind"] == "clip" and s["frames"] >= 45))
     uses = {}
     for i, scene in enumerate(footage):
         uses.setdefault(i % len(shots), []).append(scene)
@@ -303,6 +319,8 @@ def assign_footage(scenes, shots, fps=30):
             first = int(n * part)
             last = max(first, int((n + 1) * part) - 1)
             if shot["kind"] == "clip":  # a clip plays at its own speed
+                if scene["kind"] == "hook":  # many demos start on an empty screen
+                    first += int(part / 5)
                 last = min(last, first + int((scene["to"] - scene["from"]) * fps))
             scene["shot"] = {"id": shot["id"], "kind": shot["kind"], "first": first, "last": last,
                              "ratio": round(shot["height"] / shot["width"], 4)}

@@ -18,7 +18,7 @@ from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
 from reel_script import (
     FACT_CHECK_PROMPT, JARGON, SCORE_PROMPT, SCRIPT_PROMPT, FactCheck, ReelScript, RepoScores, add_homepages,
-    build_scenes, choose_repo, claims, fetch_repo_facts, script_problems,
+    build_scenes, claims, fetch_repo_facts, rank_repos, script_problems,
     secret_names, style_problems,
 )
 
@@ -175,6 +175,29 @@ def fetch_repos():
     print(f"✅ Saved {len(repos)} fresh trending repo(s) to {REPOS_FILE}: {[r['name'] for r in repos]}")
 
 
+def _write_script(client, facts, used_keywords):
+    """A script that keeps the format and only says what the project's page backs, or None after five tries."""
+    prompt = SCRIPT_PROMPT.format(**{**facts, "used_keywords": ", ".join(sorted(used_keywords)) or "none", "license": facts["license"] or "unknown",
+                                     "jargon": ", ".join(sorted(JARGON))})
+    problems, usable = [], None
+    for _ in range(5):
+        retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
+        script = _gemini_json(client, prompt + retry_note, ReelScript)
+        misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
+        if not misfits:
+            check = _gemini_json(client, FACT_CHECK_PROMPT.format(
+                **{**facts, "license": facts["license"] or "unknown"},
+                lines="\n".join(claims(script) + script.instagram_caption.splitlines())), FactCheck)
+            misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
+        if not misfits:
+            usable = script
+            if not style:
+                break
+        problems = misfits + style
+        print(f"    Script needs another try: {problems}")
+    return usable
+
+
 def generate_script():
     print("[2] Choosing a repo and writing the scene script...")
     with open(REPOS_FILE, "r", encoding="utf-8") as f:
@@ -183,30 +206,16 @@ def generate_script():
     client = genai.Client(api_key=GEMINI_API_KEY)
     listing = json.dumps(repos, indent=2, ensure_ascii=False)
     add_homepages(repos)
-    repo = choose_repo(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)
-    facts = fetch_repo_facts(repo)
-
     used_keywords = _used_keywords()
-    prompt = SCRIPT_PROMPT.format(**{**facts, "used_keywords": ", ".join(sorted(used_keywords)) or "none", "license": facts["license"] or "unknown",
-                                     "jargon": ", ".join(sorted(JARGON))})
-    problems, usable = [], None
-    for _ in range(6):
-        retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
-        script = _gemini_json(client, prompt + retry_note, ReelScript)
-        misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
-        if not misfits:
-            check = _gemini_json(client, FACT_CHECK_PROMPT.format(
-                **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script))), FactCheck)
-            misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
-        if not misfits:
-            usable = script
-            if not style:
-                break
-        problems = misfits + style
-        print(f"    Script needs another try: {problems}")
-    if usable is None:
-        raise RuntimeError(f"No usable, fact-checked script: {problems}")
-    script = usable
+    # Some projects cannot be described without their name, such as prompts.chat, so the next one gets its turn
+    for repo in rank_repos(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)[:3]:
+        facts = fetch_repo_facts(repo)
+        script = _write_script(client, facts, used_keywords)
+        if script:
+            break
+        print(f"    No usable script for {repo['name']}, trying the next project.")
+    else:
+        raise RuntimeError("No usable, fact-checked script for the best three projects.")
 
     storyboard = {
         "repo_name": repo["name"],
@@ -252,13 +261,11 @@ def generate_audio():
         scene["to"] = round(following["start"] - 0.07, 3) if following else total
     storyboard["total"] = total
 
-    turn = next(i for i, s in enumerate(scenes) if s["kind"] == "turn")
-    drop, pause, resume = scenes[1]["from"], scenes[turn]["from"], scenes[turn + 1]["from"]
-    write_music(total, drop, pause, resume, MUSIC_FILE)
+    write_music(total, MUSIC_FILE)
     write_effects(
         total,
         cuts=[s["from"] for s in scenes[2:] if not s.get("cta")],
-        hits=[0, drop, pause, resume],
+        hits=[0, scenes[1]["from"], next(s["from"] for s in scenes if s.get("cta"))],
         pops=[s["from"] + 0.35 for s in scenes if s.get("label") or s.get("cta")],
         path=EFFECTS_FILE,
     )
@@ -290,7 +297,7 @@ def _write_presenter_frames(folder):
 
 def _cover_shot(scenes):
     """The clearest picture of the product: a README demo if there is one, else the first recording."""
-    shots = [s["shot"] for s in scenes if s["kind"] == "footage"]
+    shots = [s["shot"] for s in scenes if s.get("shot")]
     return next((s for s in shots if s["kind"] == "clip"), shots[0])
 
 
@@ -360,7 +367,7 @@ def _format_instagram_caption(storyboard):
     if not prose_lines:
         prose_lines = [f"Stop doing this the slow way — meet {repo_name}."]
 
-    prose_lines = prose_lines[:2]
+    prose_lines = prose_lines[:4]
     keyword = storyboard.get("keyword") or _repo_keyword(repo_name)
     cta_lines = [
         f'💬 Comment "{keyword}" for this tool • 🔗 Repo link in bio',
@@ -377,7 +384,7 @@ def _format_instagram_caption(storyboard):
         if clean_t and clean_t not in seen:
             seen.add(clean_t)
             tags.append(f"#{clean_t}")
-        if len(tags) >= 7:
+        if len(tags) >= 5:
             break
 
     fallbacks = ["#python", "#github", "#opensource", "#coding", "#devtools", "#programming"]
@@ -389,7 +396,7 @@ def _format_instagram_caption(storyboard):
             seen.add(key)
             tags.append(fb)
 
-    return "\n".join(prose_lines + cta_lines + [" ".join(tags[:7])])
+    return "\n".join(prose_lines + cta_lines + [" ".join(tags)])
 
 
 def _upload_video_urls(path):
@@ -425,6 +432,17 @@ def _upload_video_urls(path):
                     time.sleep(15 * (attempt + 1))
 
 
+def _report_ai_label(media_id, api_version):
+    """The Reel is already live, so a failed check is only reported."""
+    try:
+        res = requests.get(f"https://graph.facebook.com/{api_version}/{media_id}",
+                           params={"fields": "is_ai_generated"},
+                           headers={"Authorization": f"Bearer {IG_ACCESS_TOKEN}"}, timeout=60).json()
+        print("    AI label is on." if res.get("is_ai_generated") else "::warning::The Reel was posted without its AI label.")
+    except (requests.RequestException, ValueError):
+        print("    AI label could not be checked.")
+
+
 def publish_video():
     print("[6] Publishing to Instagram...")
     api_version = "v19.0"
@@ -454,6 +472,8 @@ def publish_video():
                 "video_url": video_url,
                 "caption": caption,
                 "share_to_feed": "true",
+                # Instagram requires this for a realistic AI voice, and stops recommending Reels without it
+                "is_ai_generated": "true",
                 "access_token": IG_ACCESS_TOKEN,
                 **cover,
             },
@@ -506,6 +526,7 @@ def publish_video():
 
         if "id" in pub_res:
             print(f"✅ Published! Reel ID: {pub_res.get('id')}")
+            _report_ai_label(pub_res["id"], api_version)
             return
 
         print(f"    Publish attempt {attempt + 1} failed: {pub_res}")
