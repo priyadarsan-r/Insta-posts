@@ -1,0 +1,36 @@
+name: Reel Stats
+
+# Reads how the Reels performed and saves it as a draft release, which only people
+# with write access to this repository can see. It changes nothing on Instagram.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['reel_stats.py', '.github/workflows/stats.yml']
+
+jobs:
+  stats:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --quiet requests openpyxl
+      - name: Read the numbers
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python reel_stats.py stats.json
+      - name: Save as draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete reel-stats --yes || true
+          gh release create reel-stats stats.json --draft --title reel-stats --notes "Reel numbers. Only visible to people with write access."
