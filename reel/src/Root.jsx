@@ -35,7 +35,7 @@ const centred = {position: 'absolute', left: 0, width: 1080, textAlign: 'center'
 const titleStyle = {...centred, fontFamily: TITLE, textTransform: 'uppercase', lineHeight: 1.06, color: INK,
   textShadow: '0 10px 50px rgba(0,0,0,.8)'};
 
-const Presenter = ({frames, from = 1.05, to = 1.14, y = 0, dark = 0.35, tint = 0, offset = 0, length = 70}) => {
+const Presenter = ({frames, from = 1.05, to = 1.14, y = 0, dark = 0.35, offset = 0, length = 70}) => {
   const frame = useCurrentFrame();
   const zoom = interpolate(frame, [0, length], [from, to]) + 0.1 * (1 - pop(frame, 0, {damping: 20, stiffness: 120}));
   return (
@@ -43,7 +43,6 @@ const Presenter = ({frames, from = 1.05, to = 1.14, y = 0, dark = 0.35, tint = 0
       <Img src={staticFile(`presenter/${pad((frame * 0.8 + offset) % frames)}.jpg`)}
         style={{width: 1080, height: 1920, transform: `translateY(${y}px) scale(${zoom})`, transformOrigin: '50% 36%'}} />
       <AbsoluteFill style={{background: `linear-gradient(180deg, rgba(5,3,3,${dark + 0.4}) 0%, rgba(5,3,3,${dark * 0.2}) 38%, rgba(5,3,3,${dark}) 62%, rgba(5,3,3,.94) 100%)`}} />
-      {tint ? <AbsoluteFill style={{background: RED, mixBlendMode: 'multiply', opacity: tint}} /> : null}
     </AbsoluteFill>
   );
 };
@@ -68,24 +67,34 @@ const Tag = ({children, y, delay = 0, background = RED, color = '#fff'}) => {
   );
 };
 
-const Hook = ({scene, frames, length}) => {
+// The product is on screen and moving from the very first frame, because most viewers decide within 3 seconds
+const Hook = ({scene, length}) => {
   const frame = useCurrentFrame();
-  const underline = ramp(frame, [10, 19], [0, 1]);
-  const lines = splitInTwo(scene.bottom);
+  const {shot} = scene;
+  const underline = ramp(frame, [6, 14], [0, 1]);
+  const lines = scene.bottom ? splitInTwo(scene.bottom) : [];
+  const first = fit(`${scene.top} ${scene.accent}`, 180);
+  const rest = Math.min(140, ...lines.map((l) => fit(l, 140)));
+  const top = 226 + first * 1.06 + lines.length * rest * 1.06 + 64;
+  const height = Math.min(1560 - top, Math.max(700, 1000 * shot.ratio));
+  const current = ramp(frame, [0, length], [shot.first, shot.last], Easing.linear);
   return (
-    <>
-      <Presenter frames={frames} from={1} to={1.12} dark={0.45} length={length} />
-      <div style={{...titleStyle, top: 226, fontSize: fit(`${scene.top} ${scene.accent}`, 196), transform: `scale(${1.05 - 0.05 * pop(frame)})`}}>
+    <Stage>
+      <div style={{position: 'absolute', left: 40, top: top + (1560 - top - height) / 2, width: 1000, height, borderRadius: 34, overflow: 'hidden', background: '#fff',
+        transform: `rotate(-1.5deg) scale(${interpolate(frame, [0, length], [1, 1.07])})`, boxShadow: `0 0 0 6px ${INK}, 0 0 140px rgba(255,48,48,.55)`}}>
+        <Img src={staticFile(`${shot.id}/${pad(current)}.jpg`)} style={{width: 1000, height: Math.max(height, 1000 * shot.ratio), objectFit: 'cover', display: 'block', transform: `scale(${interpolate(frame, [0, length], [1.02, 1.16])})`, transformOrigin: '50% 30%'}} />
+      </div>
+      <div style={{...titleStyle, top: 226, fontSize: first}}>
         {scene.top}{' '}
         <span style={{position: 'relative', display: 'inline-block', color: RED}}>
           {scene.accent}
-          <i style={{position: 'absolute', left: 0, bottom: -16, height: 16, width: `${underline * 100}%`, background: INK, borderRadius: 8, transform: 'rotate(-1.5deg)'}} />
+          <i style={{position: 'absolute', left: 0, bottom: -10, height: 14, width: `${underline * 100}%`, background: INK, borderRadius: 8, transform: 'rotate(-1.5deg)'}} />
         </span>
       </div>
-      <div style={{...titleStyle, top: 1150, fontSize: Math.min(...lines.map((l) => fit(l, 150))), transform: `translateY(${(1 - pop(frame, 2)) * 30}px)`}}>
+      <div style={{...titleStyle, top: 226 + first * 1.06 + 14, fontSize: rest}}>
         {lines.map((l) => <div key={l}>{l}</div>)}
       </div>
-    </>
+    </Stage>
   );
 };
 
@@ -120,24 +129,10 @@ const Footage = ({scene, length, index, keyword}) => {
   );
 };
 
-const Turn = ({scene, frames, length}) => {
-  const frame = useCurrentFrame();
-  const worse = toFrame(scene.words[scene.words.length - 1].s - scene.from);
-  const p = pop(frame, worse);
-  return (
-    <>
-      <Presenter frames={frames} from={1.34} to={1.5} y={70} dark={0.4} tint={0.45} offset={90} length={length} />
-      <div style={{...titleStyle, top: 250, fontSize: 150}}>It gets</div>
-      <div style={{...titleStyle, top: 400, fontSize: 270, color: RED, opacity: Math.min(1, p * 3), transform: `scale(${1.35 - 0.35 * p})`}}>worse</div>
-    </>
-  );
-};
-
 const Stars = ({scene, length}) => {
   const frame = useCurrentFrame();
   const done = Math.min(50, Math.max(12, length - 14));
   const value = ramp(frame, [3, done], [0, scene.value]);
-  const shown = scene.value < 10 ? value.toFixed(1).replace(/\.0$/, '') : Math.round(value);
   return (
     <Stage>
       <div style={{...centred, top: 430}}>
@@ -145,20 +140,9 @@ const Stars = ({scene, length}) => {
           <path d="M12 1.5l3.2 6.7 7.3 1-5.3 5.1 1.3 7.3L12 18l-6.5 3.6 1.3-7.3L1.5 9.2l7.3-1z" fill="#ffc83d" />
         </svg>
       </div>
-      <div style={{...titleStyle, top: 690, fontSize: 400}}>{shown}K</div>
+      <div style={{...titleStyle, top: 690, fontSize: 400}}>{Math.round(value)}K</div>
       <div style={{...centred, top: 1130, font: `700 54px ${TEXT}`, color: '#cfc6bf'}}>stars on GitHub</div>
     </Stage>
-  );
-};
-
-const Stamp = ({scene}) => {
-  const p = pop(useCurrentFrame());
-  return (
-    <AbsoluteFill style={{background: RED}}>
-      <div style={{...titleStyle, top: 600, fontSize: 330, color: '#fff', textShadow: 'none', transform: `scale(${1.3 - 0.3 * p})`}}>
-        {scene.lines.map((l) => <div key={l}>{l}</div>)}
-      </div>
-    </AbsoluteFill>
   );
 };
 
@@ -219,7 +203,7 @@ const Cover = ({cover}) => {
 };
 
 const captionChunks = (scenes) => scenes
-  .filter((s) => ['footage', 'presenter', 'end'].includes(s.kind))
+  .filter((s) => ['footage', 'end'].includes(s.kind))
   .flatMap(({words}) => {
     const chunks = [];
     let chunk = [];
@@ -257,7 +241,7 @@ const Captions = ({scenes}) => {
   );
 };
 
-const VIEWS = {hook: Hook, footage: Footage, turn: Turn, stars: Stars, stamp: Stamp};
+const VIEWS = {hook: Hook, footage: Footage, stars: Stars};
 
 const Reel = ({scenes, total, keyword, presenterFrames}) => {
   const frame = useCurrentFrame();
@@ -274,8 +258,7 @@ const Reel = ({scenes, total, keyword, presenterFrames}) => {
         const View = VIEWS[scene.kind];
         return (
           <Sequence key={scene.from} from={from} durationInFrames={length}>
-            {View ? <View scene={scene} keyword={keyword} frames={presenterFrames} length={length} index={index} />
-              : <Presenter frames={presenterFrames} from={1.3} to={1.42} y={60} offset={150} length={length} />}
+            <View scene={scene} keyword={keyword} length={length} index={index} />
           </Sequence>
         );
       })}

@@ -126,13 +126,12 @@ def _add(buf, sound, at, gain=1.0):
         buf[i:i + len(sound)] += gain * sound
 
 
-def write_music(total, drop, pause, resume, path):
-    """Original beat: starts at `drop`, stops for the turn at `pause`, returns at `resume`."""
+def write_music(total, path):
+    """Original beat that plays from the first frame to the end."""
     n = int(total * SR)
     t = np.arange(n) / SR
     rng = np.random.default_rng(3)
-    beats = max(4, round((resume - drop) / (60 / 112)))
-    beat = (resume - drop) / beats
+    beat = 60 / 112
     drums, kicks, side, pad = np.zeros(n), np.zeros(n), np.ones(n), np.zeros((2, n))
 
     k = np.arange(int(0.32 * SR)) / SR
@@ -148,28 +147,27 @@ def write_music(total, drop, pause, resume, path):
         return np.tanh(_filter(saw, 320) * 1.4) * np.minimum(x / 0.008, 1) * np.minimum((dur - x) / 0.03, 1)
 
     roots = [55, 55, 43.65, 49]
-    for start, stop in ((drop, pause), (resume, total - 0.6)):
-        for b in range(int((stop - start) / beat)):
-            at, root = start + b * beat, roots[(b // 4) % 4]
-            if b % 2 == 0 or b % 8 == 7:
-                _add(kicks, kick, at, 0.9)
-            if b % 2:
-                _add(drums, clap, at, 0.32)
-            else:
-                i = int(at * SR)
-                duck = np.linspace(0.25, 1, int(0.3 * SR))[:n - i]
-                side[i:i + len(duck)] = np.minimum(side[i:i + len(duck)], duck)
-            for q, gain in enumerate((0.10, 0.05, 0.13, 0.05)):
-                _add(drums, hat, at + q * beat / 4, gain)
-            for q, octave, gain in ((1.5, 1, 1), (2.5, 2, 0.8), (3, 1, 1)):
-                _add(drums, bass(root * octave, beat / 4 * 1.1), at + q * beat / 4, 0.26 * gain)
+    for b in range(int((total - 0.6) / beat)):
+        at, root = b * beat, roots[(b // 4) % 4]
+        if b % 2 == 0 or b % 8 == 7:
+            _add(kicks, kick, at, 0.9)
+        if b % 2:
+            _add(drums, clap, at, 0.32)
+        else:
+            i = int(at * SR)
+            duck = np.linspace(0.25, 1, int(0.3 * SR))[:n - i]
+            side[i:i + len(duck)] = np.minimum(side[i:i + len(duck)], duck)
+        for q, gain in enumerate((0.10, 0.05, 0.13, 0.05)):
+            _add(drums, hat, at + q * beat / 4, gain)
+        for q, octave, gain in ((1.5, 1, 1), (2.5, 2, 0.8), (3, 1, 1)):
+            _add(drums, bass(root * octave, beat / 4 * 1.1), at + q * beat / 4, 0.26 * gain)
 
     chords = [[220, 261.63, 329.63], [220, 261.63, 392], [174.61, 261.63, 349.23], [196, 246.94, 293.66]]
     bar = 4 * beat
     x = np.arange(int((bar + 0.4) * SR)) / SR
     env = np.minimum(x / 0.25, 1) * np.minimum((bar + 0.4 - x) / 0.4, 1)
     for i in range(int(total / bar) + 2):
-        at = drop + (i - 1) * bar
+        at = i * bar
         for phase, freq in enumerate(chords[i % 4]):
             for channel, detune in ((0, 0.997), (1, 1.003)):
                 wave = sum(np.sin(2 * np.pi * freq * detune * j * x + phase) / j for j in range(1, 7))

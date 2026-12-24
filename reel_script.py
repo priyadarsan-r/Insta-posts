@@ -26,16 +26,6 @@ JARGON = {
 }
 
 
-# Opinions only, so the presenter never states something unchecked
-REACTIONS = [
-    "And honestly? It should not be this good.",
-    "Which feels slightly illegal.",
-    "I was annoyed at how good this is.",
-    "And nobody told you. Rude.",
-    "I checked twice. It's real.",
-]
-
-
 class RepoScore(BaseModel):
     repo_name: str = Field(description="Exact owner/repo name copied from the list.")
     everyday_problem: int = Field(description="0 to 5: would a student or office worker recognise the problem it solves?")
@@ -60,11 +50,11 @@ class ReelScript(BaseModel):
     keyword: str = Field(description="The one word viewers comment to get the link: a common word of 4 to 10 letters for the topic, e.g. 'PHOTOS'. Never the product's name or part of it.")
     cover_title: str = Field(description="Thumbnail title of 3 to 5 words, at most 30 characters, that makes people tap. Different words from the hook.")
     cover_accent: str = Field(description="The one word of cover_title to highlight, copied exactly.")
-    hook_voice: str = Field(description="Spoken hook, 4 to 8 words and at most 45 characters. It is also the opening title on screen.")
+    hook_voice: str = Field(description="Spoken hook, 4 to 8 words and at most 45 characters. It is also the title on screen while the product is already visible.")
     hook_accent: str = Field(description="The one word among the first three of hook_voice to highlight on screen, e.g. 'paying'.")
     reveal_voice: str = Field(description="3 to 9 words that answer the hook while the product appears.")
     demo_voice: list[str] = Field(description="Exactly 3 sentences of 4 to 11 words: what you do with it, then what you get.")
-    extras: list[Extra] = Field(description="Exactly 2 further capabilities, the more surprising one last.")
+    extra: Extra = Field(description="The most surprising further capability.")
     instagram_caption: str = Field(description="3 or 4 short sentences, one per line. The first says what viewers get. The others say what it does, who it is for and what it works with, in the words people would type into search. No hashtags, no product name.")
     hashtags: list[str] = Field(description="3 to 5 topic hashtags starting with #.")
 
@@ -101,7 +91,7 @@ README:
 {readme}
 """
 
-SCRIPT_PROMPT = """Write a fast, premium 30-second Instagram Reel about the GitHub project {name}.
+SCRIPT_PROMPT = """Write a fast, premium 20-second Instagram Reel about the GitHub project {name}.
 Tone: deadpan and dry, as if mildly offended that this exists. Short spoken sentences with contractions.
 Plain words a 15-year-old understands. No emojis, no markdown, no "hey guys", no "imagine".
 
@@ -111,10 +101,12 @@ An example of the quality wanted, for a drawing app (copy its rhythm, not its wo
 hook_voice: Stop paying for whiteboard apps. / hook_accent: paying
 reveal_voice: This one is free.
 demo_voice: You open it, and you just draw. / Boxes. Arrows. Half-finished ideas. / And it all comes out looking hand drawn.
-extras: Your whole team can draw on the same board. Live. (Draw together) / And nobody else can read it. (End-to-end encrypted)
+extra: Your whole team can draw on the same board. Live. (Draw together)
 keyword: SKETCH / cover_title: Never buy a whiteboard again / cover_accent: Never
 
 Rules:
+- Most viewers leave within 3 seconds, so the hook must say something concrete they want. Never start with a general
+  question such as "Tired of boring tasks?".
 - The hook names a pain or a wish the viewer already has, as a command, a question or a bold statement.
 - Be specific. If the text below says it replaces, extends or works with a product or device most people know,
   name that product in the hook or the reveal, and in the caption.
@@ -125,7 +117,6 @@ Rules:
   comparisons. Say "free" only if the README or licence supports it.
 - Do not mention star counts or the licence, do not ask for comments and do not promise a link. Those parts are added later.
 - hook_voice is short: at most 45 characters.
-- The line "And somehow, it gets worse." is spoken between demo_voice and extras. Do not write it yourself.
 - Never write the product's name, its maker's name or its website in any line, label or title, except in product_name.
   Viewers comment the keyword to find out what it is, so keep them curious. Say "this", "it" or "this app".
 - keyword must not be any of these, which are already used: {used_keywords}.
@@ -197,14 +188,14 @@ def add_homepages(repos):
 
 
 def claims(s):
-    return [s.hook_voice, s.reveal_voice, *s.demo_voice, *[e.voice for e in s.extras], *[e.label for e in s.extras], s.cover_title]
+    return [s.hook_voice, s.reveal_voice, *s.demo_voice, s.extra.voice, s.extra.label, s.cover_title]
 
 
 def style_problems(s):
     """Lines that fit but would bore or lose viewers. Worth a retry, not worth skipping a post."""
     problems = []
-    spoken = [s.hook_voice, s.reveal_voice, *s.demo_voice, *[e.voice for e in s.extras]]
-    shown = [s.cover_title, *[e.label for e in s.extras]]
+    spoken = [s.hook_voice, s.reveal_voice, *s.demo_voice, s.extra.voice]
+    shown = [s.cover_title, s.extra.label]
     used = {w for text in spoken + shown for w in re.findall(r"[a-z-]+", text.lower())} & JARGON
     if used:
         problems.append(f"replace these words with plain ones: {', '.join(sorted(used))}")
@@ -287,11 +278,8 @@ def script_problems(s, facts, used_keywords):
         problems.append("demo_voice needs exactly 3 sentences")
     for i, line in enumerate(s.demo_voice):
         words(f"demo_voice[{i}]", line, 2, 14)
-    if len(s.extras) != 2:
-        problems.append("extras needs exactly 2 items")
-    for i, extra in enumerate(s.extras):
-        words(f"extras[{i}].voice", extra.voice, 3, 15)
-        chars(f"extras[{i}].label", extra.label, 24)
+    words("extra.voice", s.extra.voice, 3, 15)
+    chars("extra.label", s.extra.label, 24)
     chars("cover_title", s.cover_title, 32)
     words("cover_title", s.cover_title, 2, 6)
     return problems
@@ -309,27 +297,22 @@ def split_hook(hook, accent):
 
 
 def _star_scene(stars):
-    if stars < 1000:
+    if stars < 10000:  # a smaller number costs two seconds and impresses nobody
         return None
     thousands = stars // 1000
-    label = f"{thousands}K" if thousands >= 10 else f"{stars // 100 / 10:g}K"
     return {"kind": "stars", "voice": f"Over {thousands} thousand stars on GitHub.",
-            "value": float(label[:-1]), "gap": 0.22}
+            "value": thousands, "gap": 0.15}
 
 
 def build_scenes(s, facts):
     """Ordered scenes. Each has one spoken line and the pause that follows it."""
     scenes = [
         {"kind": "hook", "voice": s.hook_voice, "gap": 0.12, **split_hook(s.hook_voice, s.hook_accent)},
-        {"kind": "footage", "voice": s.reveal_voice, "gap": 0.22},
-        {"kind": "presenter", "voice": REACTIONS[len(facts["name"]) % len(REACTIONS)], "gap": 0.30},
+        {"kind": "footage", "voice": s.reveal_voice, "gap": 0.15},
         *[{"kind": "footage", "voice": v, "gap": 0.15} for v in s.demo_voice[:3]],
-        {"kind": "turn", "voice": "And somehow, it gets worse.", "gap": 0.28},
-        *[{"kind": "footage", "voice": e.voice, "label": e.label[:24], "gap": 0.20} for e in s.extras[:2]],
+        {"kind": "footage", "voice": s.extra.voice, "label": s.extra.label[:24], "gap": 0.20},
         _star_scene(facts["stars"]),
     ]
-    if facts["license"] in OPEN_LICENSES:
-        scenes.append({"kind": "stamp", "voice": "And it's open source.", "lines": ["Open", "source"], "gap": 0.30})
     keyword = s.keyword.upper()
     scenes += [
         {"kind": "end", "voice": f"Comment {keyword.lower()}, and I'll DM you the link.", "cta": "comment", "gap": 0.25},

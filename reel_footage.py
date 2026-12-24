@@ -306,7 +306,9 @@ def capture_shots(facts, names, out_dir):
 
 def assign_footage(scenes, shots, fps=30):
     """Give each footage scene a shot and the part of it to play, so that no part repeats."""
-    footage = [s for s in scenes if s["kind"] == "footage"]
+    footage = [s for s in scenes if s["kind"] in ("hook", "footage")]
+    # The opening decides whether people stay, so it gets a demo that moves by itself if there is one
+    shots = sorted(shots, key=lambda s: not (s["kind"] == "clip" and s["frames"] >= 45))
     uses = {}
     for i, scene in enumerate(footage):
         uses.setdefault(i % len(shots), []).append(scene)
@@ -317,6 +319,8 @@ def assign_footage(scenes, shots, fps=30):
             first = int(n * part)
             last = max(first, int((n + 1) * part) - 1)
             if shot["kind"] == "clip":  # a clip plays at its own speed
+                if scene["kind"] == "hook":  # many demos start on an empty screen
+                    first += int(part / 5)
                 last = min(last, first + int((scene["to"] - scene["from"]) * fps))
             scene["shot"] = {"id": shot["id"], "kind": shot["kind"], "first": first, "last": last,
                              "ratio": round(shot["height"] / shot["width"], 4)}

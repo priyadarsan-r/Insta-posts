@@ -252,13 +252,11 @@ def generate_audio():
         scene["to"] = round(following["start"] - 0.07, 3) if following else total
     storyboard["total"] = total
 
-    turn = next(i for i, s in enumerate(scenes) if s["kind"] == "turn")
-    drop, pause, resume = scenes[1]["from"], scenes[turn]["from"], scenes[turn + 1]["from"]
-    write_music(total, drop, pause, resume, MUSIC_FILE)
+    write_music(total, MUSIC_FILE)
     write_effects(
         total,
         cuts=[s["from"] for s in scenes[2:] if not s.get("cta")],
-        hits=[0, drop, pause, resume],
+        hits=[0, scenes[1]["from"], next(s["from"] for s in scenes if s.get("cta"))],
         pops=[s["from"] + 0.35 for s in scenes if s.get("label") or s.get("cta")],
         path=EFFECTS_FILE,
     )
@@ -290,7 +288,7 @@ def _write_presenter_frames(folder):
 
 def _cover_shot(scenes):
     """The clearest picture of the product: a README demo if there is one, else the first recording."""
-    shots = [s["shot"] for s in scenes if s["kind"] == "footage"]
+    shots = [s["shot"] for s in scenes if s.get("shot")]
     return next((s for s in shots if s["kind"] == "clip"), shots[0])
 
 
