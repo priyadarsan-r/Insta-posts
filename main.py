@@ -18,7 +18,7 @@ from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
 from reel_script import (
     FACT_CHECK_PROMPT, JARGON, SCORE_PROMPT, SCRIPT_PROMPT, FactCheck, ReelScript, RepoScores, add_homepages,
-    build_scenes, choose_repo, claims, fetch_repo_facts, script_problems,
+    build_scenes, claims, fetch_repo_facts, rank_repos, script_problems,
     secret_names, style_problems,
 )
 
@@ -175,6 +175,29 @@ def fetch_repos():
     print(f"✅ Saved {len(repos)} fresh trending repo(s) to {REPOS_FILE}: {[r['name'] for r in repos]}")
 
 
+def _write_script(client, facts, used_keywords):
+    """A script that keeps the format and only says what the project's page backs, or None after five tries."""
+    prompt = SCRIPT_PROMPT.format(**{**facts, "used_keywords": ", ".join(sorted(used_keywords)) or "none", "license": facts["license"] or "unknown",
+                                     "jargon": ", ".join(sorted(JARGON))})
+    problems, usable = [], None
+    for _ in range(5):
+        retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
+        script = _gemini_json(client, prompt + retry_note, ReelScript)
+        misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
+        if not misfits:
+            check = _gemini_json(client, FACT_CHECK_PROMPT.format(
+                **{**facts, "license": facts["license"] or "unknown"},
+                lines="\n".join(claims(script) + script.instagram_caption.splitlines())), FactCheck)
+            misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
+        if not misfits:
+            usable = script
+            if not style:
+                break
+        problems = misfits + style
+        print(f"    Script needs another try: {problems}")
+    return usable
+
+
 def generate_script():
     print("[2] Choosing a repo and writing the scene script...")
     with open(REPOS_FILE, "r", encoding="utf-8") as f:
@@ -183,30 +206,16 @@ def generate_script():
     client = genai.Client(api_key=GEMINI_API_KEY)
     listing = json.dumps(repos, indent=2, ensure_ascii=False)
     add_homepages(repos)
-    repo = choose_repo(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)
-    facts = fetch_repo_facts(repo)
-
     used_keywords = _used_keywords()
-    prompt = SCRIPT_PROMPT.format(**{**facts, "used_keywords": ", ".join(sorted(used_keywords)) or "none", "license": facts["license"] or "unknown",
-                                     "jargon": ", ".join(sorted(JARGON))})
-    problems, usable = [], None
-    for _ in range(6):
-        retry_note = "\n\nFix these problems from your last try:\n- " + "\n- ".join(problems) if problems else ""
-        script = _gemini_json(client, prompt + retry_note, ReelScript)
-        misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
-        if not misfits:
-            check = _gemini_json(client, FACT_CHECK_PROMPT.format(
-                **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script) + script.instagram_caption.splitlines())), FactCheck)
-            misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
-        if not misfits:
-            usable = script
-            if not style:
-                break
-        problems = misfits + style
-        print(f"    Script needs another try: {problems}")
-    if usable is None:
-        raise RuntimeError(f"No usable, fact-checked script: {problems}")
-    script = usable
+    # Some projects cannot be described without their name, such as prompts.chat, so the next one gets its turn
+    for repo in rank_repos(repos, _gemini_json(client, SCORE_PROMPT.format(repos=listing), RepoScores).scores)[:3]:
+        facts = fetch_repo_facts(repo)
+        script = _write_script(client, facts, used_keywords)
+        if script:
+            break
+        print(f"    No usable script for {repo['name']}, trying the next project.")
+    else:
+        raise RuntimeError("No usable, fact-checked script for the best three projects.")
 
     storyboard = {
         "repo_name": repo["name"],

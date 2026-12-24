@@ -162,8 +162,8 @@ def fetch_repo_facts(repo):
     return facts
 
 
-def choose_repo(repos, scores):
-    """Best total wins. A project with its own website has better footage, so that counts too."""
+def rank_repos(repos, scores):
+    """Best total first. A project with its own website has better footage, so that counts too."""
     by_name = {r["name"].lower(): r for r in repos}
     ranked = []
     for score in scores:
@@ -176,7 +176,7 @@ def choose_repo(repos, scores):
         raise RuntimeError("No suitable repo among today's trending projects.")
     ranked.sort(key=lambda item: -item[0])
     print("    Ranking: " + ", ".join(f"{r['name']} {t}" for t, r in ranked[:5]))
-    return ranked[0][1]
+    return [repo for _, repo in ranked]
 
 
 def add_homepages(repos):
