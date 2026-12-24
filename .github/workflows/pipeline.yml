@@ -2,7 +2,8 @@ name: 6-Hour Reel Automation
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # GitHub delays runs most at the start of an hour
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 jobs:

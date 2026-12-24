@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 import re
@@ -282,19 +281,6 @@ def capture_visuals():
     print(f"✅ {len(shots)} shot(s) recorded.")
 
 
-def _write_presenter_frames(folder):
-    from presenter_data import PRESENTER_MP4_B64
-
-    clip = os.path.join(BUILD_DIR, "presenter.mp4")
-    with open(clip, "wb") as f:
-        f.write(base64.b64decode(PRESENTER_MP4_B64))
-    os.makedirs(folder)
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-i", clip, "-vf", "scale=1080:1920:flags=lanczos,unsharp=5:5:0.5",
-         "-q:v", "3", "-start_number", "0", os.path.join(folder, "%04d.jpg")], check=True)
-    return len(os.listdir(folder))
-
-
 def _cover_shot(scenes):
     """The clearest picture of the product: a README demo if there is one, else the first recording."""
     shots = [s["shot"] for s in scenes if s.get("shot")]
@@ -312,7 +298,6 @@ def assemble_video():
         "total": storyboard["total"],
         "keyword": storyboard["keyword"],
         "cover": {**storyboard["cover"], "shot": _cover_shot(storyboard["scenes"])},
-        "presenterFrames": _write_presenter_frames(os.path.join(public, "presenter")),
     }
     props_path = os.path.abspath(os.path.join(BUILD_DIR, "props.json"))
     with open(props_path, "w", encoding="utf-8") as f:
