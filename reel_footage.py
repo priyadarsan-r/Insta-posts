@@ -139,8 +139,12 @@ def _find_showcase(browser, home):
     return None
 
 
-def _is_advert(tag, path):
-    """Sponsor banners sit among a README's pictures and would look like the project itself."""
+def _is_advert(tag, url, owner):
+    """Sponsor banners and other people's projects sit among a README's pictures and would look like the project itself."""
+    parsed = urlparse(url)
+    path = parsed.path.lower()
+    if parsed.hostname in ("github.com", "raw.githubusercontent.com") and not path.startswith(("/user-attachments/", f"/{owner.lower()}/")):
+        return True
     link, heading = tag.find_parent("a", href=True), tag.find_previous(["h1", "h2", "h3", "h4"])
     return bool(
         re.search(r"sponsor|backers", f"{path} {tag.get('alt', '')}", re.IGNORECASE)
@@ -159,7 +163,7 @@ def _readme_media(name):
         url = url.replace(f"github.com/{name}/blob/", f"github.com/{name}/raw/")
         path = urlparse(url).path.lower()
         if urlparse(url).hostname not in README_HOSTS or path.endswith(".svg") or "badge" in path or "logo" in path \
-                or _is_advert(tag, path):
+                or _is_advert(tag, url, name.split("/")[0]):
             continue
         found.append((0 if tag.name == "video" or path.endswith((".gif", ".mp4", ".webm")) else 1, len(found), url))
     return list(dict.fromkeys(url for _, _, url in sorted(found)))
