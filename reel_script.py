@@ -42,6 +42,7 @@ class RepoScore(BaseModel):
     visible_result: int = Field(description="0 to 5: can a non-coder see the result on screen within 3 seconds?")
     surprise: int = Field(description="0 to 5: would someone say 'wait, that is free?' Old, famous developer tools score 0.")
     use_without_coding: int = Field(description="0 to 5: can someone who does not code use it?")
+    known_name: int = Field(description="0 to 5: does it replace, extend or work with a product or device most people know, such as Photoshop, CarPlay, Alexa, a MacBook or Claude? 0 if there is none.")
     harmful: bool = Field(description="True if its main use is deceiving, spying on or harming people.")
 
 
@@ -64,8 +65,8 @@ class ReelScript(BaseModel):
     reveal_voice: str = Field(description="3 to 9 words that answer the hook while the product appears.")
     demo_voice: list[str] = Field(description="Exactly 3 sentences of 4 to 11 words: what you do with it, then what you get.")
     extras: list[Extra] = Field(description="Exactly 2 further capabilities, the more surprising one last.")
-    instagram_caption: str = Field(description="2 short lowercase lines: the outcome viewers want, then what the tool does. No hashtags, no product name.")
-    hashtags: list[str] = Field(description="4 to 7 topic hashtags starting with #.")
+    instagram_caption: str = Field(description="3 or 4 short sentences, one per line. The first says what viewers get. The others say what it does, who it is for and what it works with, in the words people would type into search. No hashtags, no product name.")
+    hashtags: list[str] = Field(description="3 to 5 topic hashtags starting with #.")
 
 
 SCORE_PROMPT = """Score every repo below as the topic of a short Instagram Reel for ordinary people:
@@ -115,6 +116,8 @@ keyword: SKETCH / cover_title: Never buy a whiteboard again / cover_accent: Neve
 
 Rules:
 - The hook names a pain or a wish the viewer already has, as a command, a question or a bold statement.
+- Be specific. If the text below says it replaces, extends or works with a product or device most people know,
+  name that product in the hook or the reveal, and in the caption.
 - reveal_voice pays off the hook. Never explain with "It is a tool that" or "It is a framework".
 - Each demo line shows one thing the viewer does or gets. Vary how the lines start. At most one may start with "You".
 - Banned words, spoken or on screen: {jargon}.
@@ -176,7 +179,7 @@ def choose_repo(repos, scores):
         repo = by_name.get(score.repo_name.strip().lower())
         if repo and not score.harmful:
             total = (score.everyday_problem * 2 + score.visible_result * 2 + score.surprise
-                     + score.use_without_coding * 2 + (3 if repo.get("homepage") else 0))
+                     + score.use_without_coding * 2 + score.known_name * 2 + (3 if repo.get("homepage") else 0))
             ranked.append((total, repo))
     if not ranked:
         raise RuntimeError("No suitable repo among today's trending projects.")
@@ -209,6 +212,10 @@ def style_problems(s):
         problems.append("more than one demo_voice line starts with 'You'")
     if re.match(r"(it is|it's|this is) an? ", s.reveal_voice.lower()):
         problems.append("reveal_voice explains instead of paying off the hook")
+    hook = set(re.findall(r"\w+", s.hook_voice.lower()))
+    title = re.findall(r"\w+", s.cover_title.lower())
+    if sum(word in hook for word in title) > len(title) / 2 or title[:1] == re.findall(r"\w+", s.hook_voice.lower())[:1]:
+        problems.append("cover_title repeats the hook; give it a different idea, such as a surprising result or a bold opinion")
     return problems
 
 
@@ -261,10 +268,6 @@ def script_problems(s, facts, used_keywords):
         problems.append("keyword must be one word of 4 to 10 letters")
     if s.keyword.upper() in used_keywords:
         problems.append(f"keyword {s.keyword} is already used, choose another")
-    hook = set(re.findall(r"\w+", s.hook_voice.lower()))
-    title = re.findall(r"\w+", s.cover_title.lower())
-    if sum(word in hook for word in title) > len(title) / 2 or title[:1] == re.findall(r"\w+", s.hook_voice.lower())[:1]:
-        problems.append("cover_title repeats the hook; give it a different idea, such as a surprising result or a bold opinion")
     if s.cover_accent.lower() not in s.cover_title.lower().split():
         problems.append("cover_accent must be one word of cover_title")
 

@@ -196,7 +196,7 @@ def generate_script():
         misfits, style = script_problems(script, facts, used_keywords), style_problems(script)
         if not misfits:
             check = _gemini_json(client, FACT_CHECK_PROMPT.format(
-                **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script))), FactCheck)
+                **{**facts, "license": facts["license"] or "unknown"}, lines="\n".join(claims(script) + script.instagram_caption.splitlines())), FactCheck)
             misfits = [f"not backed by the project's own text: '{c.line}' ({c.reason})" for c in check.lines if not c.supported]
         if not misfits:
             usable = script
@@ -360,7 +360,7 @@ def _format_instagram_caption(storyboard):
     if not prose_lines:
         prose_lines = [f"Stop doing this the slow way — meet {repo_name}."]
 
-    prose_lines = prose_lines[:2]
+    prose_lines = prose_lines[:4]
     keyword = storyboard.get("keyword") or _repo_keyword(repo_name)
     cta_lines = [
         f'💬 Comment "{keyword}" for this tool • 🔗 Repo link in bio',
@@ -377,7 +377,7 @@ def _format_instagram_caption(storyboard):
         if clean_t and clean_t not in seen:
             seen.add(clean_t)
             tags.append(f"#{clean_t}")
-        if len(tags) >= 7:
+        if len(tags) >= 5:
             break
 
     fallbacks = ["#python", "#github", "#opensource", "#coding", "#devtools", "#programming"]
@@ -389,7 +389,7 @@ def _format_instagram_caption(storyboard):
             seen.add(key)
             tags.append(fb)
 
-    return "\n".join(prose_lines + cta_lines + [" ".join(tags[:7])])
+    return "\n".join(prose_lines + cta_lines + [" ".join(tags)])
 
 
 def _upload_video_urls(path):
@@ -425,6 +425,17 @@ def _upload_video_urls(path):
                     time.sleep(15 * (attempt + 1))
 
 
+def _report_ai_label(media_id, api_version):
+    """The Reel is already live, so a failed check is only reported."""
+    try:
+        res = requests.get(f"https://graph.facebook.com/{api_version}/{media_id}",
+                           params={"fields": "is_ai_generated"},
+                           headers={"Authorization": f"Bearer {IG_ACCESS_TOKEN}"}, timeout=60).json()
+        print("    AI label is on." if res.get("is_ai_generated") else "::warning::The Reel was posted without its AI label.")
+    except (requests.RequestException, ValueError):
+        print("    AI label could not be checked.")
+
+
 def publish_video():
     print("[6] Publishing to Instagram...")
     api_version = "v19.0"
@@ -454,6 +465,8 @@ def publish_video():
                 "video_url": video_url,
                 "caption": caption,
                 "share_to_feed": "true",
+                # Instagram requires this for a realistic AI voice, and stops recommending Reels without it
+                "is_ai_generated": "true",
                 "access_token": IG_ACCESS_TOKEN,
                 **cover,
             },
@@ -506,6 +519,7 @@ def publish_video():
 
         if "id" in pub_res:
             print(f"✅ Published! Reel ID: {pub_res.get('id')}")
+            _report_ai_label(pub_res["id"], api_version)
             return
 
         print(f"    Publish attempt {attempt + 1} failed: {pub_res}")

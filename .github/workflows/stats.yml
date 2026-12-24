@@ -33,4 +33,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete reel-stats --yes || true
-          gh release create reel-stats stats.json reel-*.mp4 --draft --title reel-stats --notes "Reel numbers. Only visible to people with write access."
+          gh release create reel-stats stats.json --draft --title reel-stats --notes "Reel numbers. Only visible to people with write access."
