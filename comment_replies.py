@@ -1,14 +1,15 @@
-"""Send the project link by DM to people who comment a Reel's word.
+"""Send the project link by DM to people who comment a Reel's word, and tell them so under their comment.
 
 The word and the project are read from each Reel's own caption, so new and old
 Reels work without any setup. Logs of this public repository never contain
 names, comment texts or message contents.
 
     python comment_replies.py check   # what the token may do and what would be sent
-    python comment_replies.py send    # send the DMs
+    python comment_replies.py send    # send the DMs and the public replies
 """
 import json
 import os
+import random
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,13 @@ NEEDED = ("instagram_basic", "instagram_manage_comments", "instagram_manage_mess
 REPLY_WINDOW = timedelta(days=6, hours=23)
 MAX_MEDIA = 100
 MAX_SENDS = 100
+# Several wordings, because the same reply again and again looks like spam
+PUBLIC_REPLIES = (
+    "Sent! Check your DMs 📩 (it may be in Message Requests)",
+    "Just sent you the link 🙌 Look in your DMs or Message Requests",
+    "Done ✅ The link is in your DMs. Not there? Check Message Requests",
+    "It's in your DMs now 🚀 Have a look in Message Requests too",
+)
 
 KEYWORD_LINE = re.compile(r'Comment\s+["“]([A-Za-z0-9]+)["”]')
 REPO_LINE = re.compile(r"⭐\s*([\w.-]+/[\w.-]+)\s+on GitHub")
@@ -123,11 +131,22 @@ def save_handled(handled, now):
         json.dump({k: v for k, v in handled.items() if v > oldest}, f)
 
 
+def reply_in_public(comment_id):
+    """Only called once the DM is out. The DM matters more, so a failure here is only reported."""
+    try:
+        graph("POST", f"{comment_id}/replies", message=random.choice(PUBLIC_REPLIES))
+        return 1
+    except (GraphError, requests.RequestException, ValueError) as exc:
+        # Other errors can contain the address with the comment's id, so only their type is shown
+        print(f"    No public reply: {exc if isinstance(exc, GraphError) else type(exc).__name__}")
+        return 0
+
+
 def send_links():
     now = datetime.now(timezone.utc)
     handled = load_handled()
     wanted, stats = find_requests(now, handled)
-    sent = refused = 0
+    sent = replied = refused = 0
     try:
         for comment_id, repo in wanted[:MAX_SENDS]:
             try:
@@ -140,10 +159,14 @@ def send_links():
                     raise
                 refused += 1  # this comment only, e.g. already answered or DMs closed
                 print(f"    Not delivered: {exc}")
+                handled[comment_id] = now.isoformat()
+                continue
             handled[comment_id] = now.isoformat()
+            replied += reply_in_public(comment_id)
     finally:
         save_handled(handled, now)
-    print(f"✅ {stats['reels']} Reels, {stats['comments']} recent comments, {sent} DMs sent, {refused} not deliverable.")
+    print(f"✅ {stats['reels']} Reels, {stats['comments']} recent comments, "
+          f"{sent} DMs sent, {replied} public replies, {refused} not deliverable.")
 
 
 def notice(text):
