@@ -2,7 +2,8 @@ name: 6-Hour Reel Automation
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # GitHub delays runs most at the start of an hour
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 jobs:
@@ -95,6 +96,7 @@ jobs:
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: venv/bin/python main.py publish
 
       - name: Save Posted Repos History

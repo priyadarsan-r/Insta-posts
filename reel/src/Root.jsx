@@ -151,18 +151,18 @@ const End = ({scenes, keyword, frames, length}) => {
   const frame = useCurrentFrame();
   const start = scenes[0].from;
   const p = pop(frame, 2);
-  const follow = toFrame(scenes[scenes.length - 1].from - start);
+  const send = toFrame(scenes[scenes.length - 1].from - start);
   return (
     <>
       <Presenter frames={frames} from={1.02} to={1.12} dark={0.55} offset={40} length={length} />
       <div style={{...titleStyle, top: 226, fontSize: 120}}>Comment</div>
       <div style={{...titleStyle, top: 362, fontSize: fit(keyword, 230), color: RED, opacity: Math.min(1, p * 3), transform: `scale(${1.35 - 0.35 * p})`}}>{keyword}</div>
-      {frame < follow ? (
+      {frame < send ? (
         <Tag y={1130} delay={14} background={INK} color="#120a0a">
           <svg width="50" height="50" viewBox="0 0 24 24"><path d="M21.5 2.5L2.5 9.7l7.3 3.2 8-6.6-6.4 8.2 3.4 7z" fill={RED} /></svg>
           I’ll DM you the link
         </Tag>
-      ) : <Sequence from={follow}><Tag y={1130}>Follow @tech_nuggetz</Tag></Sequence>}
+      ) : <Sequence from={send}><Tag y={1130}>Send this to a friend</Tag></Sequence>}
     </>
   );
 };

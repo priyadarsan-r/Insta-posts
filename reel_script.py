@@ -33,7 +33,7 @@ class RepoScore(BaseModel):
     surprise: int = Field(description="0 to 5: would someone say 'wait, that is free?' Old, famous developer tools score 0.")
     use_without_coding: int = Field(description="0 to 5: can someone who does not code use it?")
     known_name: int = Field(description="0 to 5: does it replace, extend or work with a product or device most people know, such as Photoshop, CarPlay, Alexa, a MacBook or Claude? 0 if there is none.")
-    harmful: bool = Field(description="True if its main use is deceiving, spying on or harming people.")
+    harmful: bool = Field(description="True if its main use is deceiving, spying on or harming people, piracy, getting paid services for free, or using another company's service without its consent. Also true for VPN and proxy apps from unknown makers.")
 
 
 class RepoScores(BaseModel):
@@ -316,6 +316,7 @@ def build_scenes(s, facts):
     keyword = s.keyword.upper()
     scenes += [
         {"kind": "end", "voice": f"Comment {keyword.lower()}, and I'll DM you the link.", "cta": "comment", "gap": 0.25},
-        {"kind": "end", "voice": "And follow Tech Nuggetz for more.", "cta": "follow", "gap": 0.50},
+        # Instagram weighs sends most when it decides whether to show a Reel to people who do not follow the page
+        {"kind": "end", "voice": "And send this to a friend who needs it.", "cta": "send", "gap": 0.40},
     ]
     return [scene for scene in scenes if scene]
