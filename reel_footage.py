@@ -22,6 +22,8 @@ from reel_script import OPEN_LICENSES, _github, name_pattern
 VIEW_W, VIEW_H, SCALE = 800, 940, 1.5
 SCROLL_FRAMES = 150
 MAX_MEDIA_BYTES = 40 * 1024 * 1024
+# Homepages that show a chat, a shop or an app list instead of the product
+NOT_PRODUCT_SITES = ("github.com", "t.me", "discord.gg", "discord.com", "x.com", "twitter.com", "www.npmjs.com", "pypi.org")
 README_HOSTS = ("raw.githubusercontent.com", "github.com", "user-images.githubusercontent.com")
 # Cookie banners, chat bubbles and other companies' ads do not belong in the recording
 HIDE_OVERLAYS = """
@@ -282,7 +284,7 @@ def capture_shots(facts, names, out_dir):
         try:
             home = facts["homepage"]
             host = urlparse(home).hostname or ""
-            if home.startswith(("https://", "http://")) and host != "github.com":
+            if home.startswith(("https://", "http://")) and host not in NOT_PRODUCT_SITES:
                 shoot("scroll", host.removeprefix("www."), lambda d: _record_page(browser, home, d, pattern))
                 try:
                     showcase = _find_showcase(browser, home)

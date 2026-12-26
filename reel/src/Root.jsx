@@ -35,6 +35,18 @@ const centred = {position: 'absolute', left: 0, width: 1080, textAlign: 'center'
 const titleStyle = {...centred, fontFamily: TITLE, textTransform: 'uppercase', lineHeight: 1.06, color: INK,
   textShadow: '0 10px 50px rgba(0,0,0,.8)'};
 
+const Presenter = ({frames, from = 1.05, to = 1.14, y = 0, dark = 0.35, offset = 0, length = 70}) => {
+  const frame = useCurrentFrame();
+  const zoom = interpolate(frame, [0, length], [from, to]) + 0.1 * (1 - pop(frame, 0, {damping: 20, stiffness: 120}));
+  return (
+    <AbsoluteFill>
+      <Img src={staticFile(`presenter/${pad((frame * 0.8 + offset) % frames)}.jpg`)}
+        style={{width: 1080, height: 1920, transform: `translateY(${y}px) scale(${zoom})`, transformOrigin: '50% 36%'}} />
+      <AbsoluteFill style={{background: `linear-gradient(180deg, rgba(5,3,3,${dark + 0.4}) 0%, rgba(5,3,3,${dark * 0.2}) 38%, rgba(5,3,3,${dark}) 62%, rgba(5,3,3,.94) 100%)`}} />
+    </AbsoluteFill>
+  );
+};
+
 const Stage = ({children}) => {
   const frame = useCurrentFrame();
   return (
@@ -134,31 +146,24 @@ const Stars = ({scene, length}) => {
   );
 };
 
-// A tilted, glowing picture of the product
-const Card = ({shot, frame, top, width, height, tilt}) => (
-  <div style={{position: 'absolute', left: (1080 - width) / 2, top, width, height, borderRadius: 34, overflow: 'hidden', background: '#fff',
-    transform: `rotate(${tilt}deg)`, boxShadow: `0 0 0 7px ${INK}, 0 0 140px rgba(255,48,48,.6)`}}>
-    <Img src={staticFile(`${shot.id}/${pad(frame)}.jpg`)} style={{width, height: Math.max(height, width * shot.ratio), objectFit: 'cover', display: 'block'}} />
-  </div>
-);
-
 // Both closing lines share one shot, so the keyword stays on screen until the end
-const End = ({scenes, keyword, shot, length}) => {
+const End = ({scenes, keyword, frames, length}) => {
   const frame = useCurrentFrame();
+  const start = scenes[0].from;
   const p = pop(frame, 2);
-  const send = toFrame(scenes[scenes.length - 1].from - scenes[0].from);
+  const send = toFrame(scenes[scenes.length - 1].from - start);
   return (
-    <Stage>
+    <>
+      <Presenter frames={frames} from={1.02} to={1.12} dark={0.55} offset={40} length={length} />
       <div style={{...titleStyle, top: 226, fontSize: 120}}>Comment</div>
       <div style={{...titleStyle, top: 362, fontSize: fit(keyword, 230), color: RED, opacity: Math.min(1, p * 3), transform: `scale(${1.35 - 0.35 * p})`}}>{keyword}</div>
-      <Card shot={shot} frame={ramp(frame, [0, length], [shot.first, shot.last], Easing.linear)} top={680} width={860} height={470} tilt={-1.5} />
       {frame < send ? (
-        <Tag y={1220} delay={8} background={INK} color="#120a0a">
+        <Tag y={1130} delay={14} background={INK} color="#120a0a">
           <svg width="50" height="50" viewBox="0 0 24 24"><path d="M21.5 2.5L2.5 9.7l7.3 3.2 8-6.6-6.4 8.2 3.4 7z" fill={RED} /></svg>
           I’ll DM you the link
         </Tag>
-      ) : <Sequence from={send}><Tag y={1220}>Send this to a friend</Tag></Sequence>}
-    </Stage>
+      ) : <Sequence from={send}><Tag y={1130}>Send this to a friend</Tag></Sequence>}
+    </>
   );
 };
 
@@ -172,12 +177,18 @@ const Cover = ({cover}) => {
     if (last && last.join(' ').length + word.length < 11) last.push(word);
     else lines.push([word]);
   }
-  const size = Math.min(290, 680 / (lines.length * 1.04), ...lines.map((l) => fit(l.join(' '), 290)));
+  const size = Math.min(270, 620 / (lines.length * 1.04), ...lines.map((l) => fit(l.join(' '), 270)));
   const marked = words.findIndex((w) => w.toLowerCase() === accent.toLowerCase());
   let n = -1;
   return (
-    <Stage>
-      <div style={{...titleStyle, top: 270, height: 690, display: 'flex', flexDirection: 'column', justifyContent: 'center', fontSize: size, lineHeight: 1.04}}>
+    <AbsoluteFill style={{background: NIGHT}}>
+      <Img src={staticFile('presenter/0060.jpg')} style={{position: 'absolute', width: 1080, height: 1920, transform: 'translateY(-250px) scale(1.12)', transformOrigin: '50% 36%', filter: 'brightness(1.25) contrast(1.08)'}} />
+      <AbsoluteFill style={{background: 'linear-gradient(180deg, rgba(5,3,3,.1) 0%, rgba(5,3,3,0) 30%, rgba(5,3,3,.86) 46%, #0b0707 70%)'}} />
+      <div style={{position: 'absolute', left: 120, top: 1330, width: 840, height: Math.min(620, 840 * shot.ratio), borderRadius: 34, overflow: 'hidden', transform: 'rotate(-4deg)', background: '#fff',
+        boxShadow: `0 0 0 8px ${INK}, 0 0 140px rgba(255,48,48,.65)`}}>
+        <Img src={staticFile(`${shot.id}/${pad(shot.kind === 'clip' ? (shot.first + shot.last) / 2 : shot.first)}.jpg`)} style={{width: 840, display: 'block'}} />
+      </div>
+      <div style={{...titleStyle, top: 670, height: 620, display: 'flex', flexDirection: 'column', justifyContent: 'center', fontSize: size, lineHeight: 1.04}}>
         {lines.map((line) => (
           <div key={line.join(' ')}>
             {line.map((word, k) => {
@@ -187,8 +198,7 @@ const Cover = ({cover}) => {
           </div>
         ))}
       </div>
-      <Card shot={shot} frame={shot.kind === 'clip' ? (shot.first + shot.last) / 2 : shot.first} top={1010} width={900} height={620} tilt={-3} />
-    </Stage>
+    </AbsoluteFill>
   );
 };
 
@@ -233,7 +243,7 @@ const Captions = ({scenes}) => {
 
 const VIEWS = {hook: Hook, footage: Footage, stars: Stars};
 
-const Reel = ({scenes, total, keyword}) => {
+const Reel = ({scenes, total, keyword, presenterFrames}) => {
   const frame = useCurrentFrame();
   const body = scenes.filter((s) => s.kind !== 'end');
   const ending = scenes.filter((s) => s.kind === 'end');
@@ -253,7 +263,7 @@ const Reel = ({scenes, total, keyword}) => {
         );
       })}
       <Sequence from={endStart}>
-        <End scenes={ending} keyword={keyword} shot={body[0].shot} length={toFrame(total) - endStart} />
+        <End scenes={ending} keyword={keyword} frames={presenterFrames} length={toFrame(total) - endStart} />
       </Sequence>
       <Captions scenes={scenes} />
       {flash === undefined ? null : <AbsoluteFill style={{background: '#fff', opacity: [0.22, 0.1, 0.04][flash]}} />}
@@ -262,7 +272,7 @@ const Reel = ({scenes, total, keyword}) => {
   );
 };
 
-const EMPTY = {scenes: [], total: 1, keyword: '', cover: {title: '', accent: '', shot: {id: '', first: 0, ratio: 1}}};
+const EMPTY = {scenes: [], total: 1, keyword: '', cover: {title: '', accent: '', shot: {id: '', first: 0, ratio: 1}}, presenterFrames: 1};
 
 export const Root = () => (
   <>

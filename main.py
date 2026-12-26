@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from google.genai import types
 
 from reel_audio import mix_command, synthesize_voice, write_effects, write_music
 from reel_footage import assign_footage, capture_shots
+from reel_publish import publish_reel
 from reel_script import (
     FACT_CHECK_PROMPT, JARGON, SCORE_PROMPT, SCRIPT_PROMPT, FactCheck, ReelScript, RepoScores, add_homepages,
     build_scenes, claims, fetch_repo_facts, rank_repos, script_problems,
@@ -23,8 +25,6 @@ from reel_script import (
 
 # --- SECRETS & CONFIG ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-IG_USER_ID = os.environ.get("IG_USER_ID")
-IG_ACCESS_TOKEN = os.environ.get("IG_ACCESS_TOKEN")
 
 EXCEL_FILE = "posted_repos.xlsx"
 REPOS_FILE = "repos.json"
@@ -281,6 +281,19 @@ def capture_visuals():
     print(f"✅ {len(shots)} shot(s) recorded.")
 
 
+def _write_presenter_frames(folder):
+    from presenter_data import PRESENTER_MP4_B64
+
+    clip = os.path.join(BUILD_DIR, "presenter.mp4")
+    with open(clip, "wb") as f:
+        f.write(base64.b64decode(PRESENTER_MP4_B64))
+    os.makedirs(folder)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", clip, "-vf", "scale=1080:1920:flags=lanczos,unsharp=5:5:0.5",
+         "-q:v", "3", "-start_number", "0", os.path.join(folder, "%04d.jpg")], check=True)
+    return len(os.listdir(folder))
+
+
 def _cover_shot(scenes):
     """The clearest picture of the product: a README demo if there is one, else the first recording."""
     shots = [s["shot"] for s in scenes if s.get("shot")]
@@ -298,6 +311,7 @@ def assemble_video():
         "total": storyboard["total"],
         "keyword": storyboard["keyword"],
         "cover": {**storyboard["cover"], "shot": _cover_shot(storyboard["scenes"])},
+        "presenterFrames": _write_presenter_frames(os.path.join(public, "presenter")),
     }
     props_path = os.path.abspath(os.path.join(BUILD_DIR, "props.json"))
     with open(props_path, "w", encoding="utf-8") as f:
@@ -384,56 +398,8 @@ def _format_instagram_caption(storyboard):
     return "\n".join(prose_lines + cta_lines + [" ".join(tags)])
 
 
-def _upload_video_urls(path):
-    """Yield public URLs from temporary hosts Meta can fetch from.
-
-    catbox/litterbox first (direct MP4 links Meta accepts), then pixeldrain,
-    then uguu. tmpfiles/0x0 removed: Meta processing fails on their URLs.
-    """
-    hosts = [
-        ("catbox", "https://catbox.moe/user/api.php",
-         {"reqtype": "fileupload"}, "fileToUpload", lambda r: r.text.strip()),
-        ("litterbox", "https://litterbox.catbox.moe/resources/internals/api.php",
-         {"reqtype": "fileupload", "time": "72h"}, "fileToUpload", lambda r: r.text.strip()),
-        ("pixeldrain", "https://pixeldrain.com/api/file",
-         {}, "file", lambda r: "https://pixeldrain.com/api/file/" + r.json()["id"]),
-        ("uguu", "https://uguu.se/upload?output=json",
-         {}, "files[]", lambda r: r.json()["files"][0]["url"]),
-    ]
-    for name, url, data, field, parse in hosts:
-        for attempt in range(3):
-            try:
-                with open(path, "rb") as f:
-                    resp = requests.post(url, data=data, files={field: f}, timeout=(20, 240))
-                video_url = parse(resp).strip()
-                if video_url.startswith("http"):
-                    print(f"    Uploaded via {name}: {video_url}")
-                    yield video_url
-                    break
-                raise RuntimeError(f"{name} returned no URL: {resp.text[:200]}")
-            except Exception as exc:
-                print(f"    ⚠️ {name} upload attempt {attempt + 1}/3 failed: {exc}")
-                if attempt < 2:
-                    time.sleep(15 * (attempt + 1))
-
-
-def _report_ai_label(media_id, api_version):
-    """The Reel is already live, so a failed check is only reported."""
-    try:
-        res = requests.get(f"https://graph.facebook.com/{api_version}/{media_id}",
-                           params={"fields": "is_ai_generated"},
-                           headers={"Authorization": f"Bearer {IG_ACCESS_TOKEN}"}, timeout=60).json()
-        print("    AI label is on." if res.get("is_ai_generated") else "::warning::The Reel was posted without its AI label.")
-    except (requests.RequestException, ValueError):
-        print("    AI label could not be checked.")
-
-
 def publish_video():
     print("[6] Publishing to Instagram...")
-    api_version = "v19.0"
-    if not IG_USER_ID or not IG_ACCESS_TOKEN:
-        raise RuntimeError("Missing Instagram secrets (IG_USER_ID / IG_ACCESS_TOKEN).")
-
     caption = (
         "Fresh Python dev drop — repo link in bio!\n"
         "🚀 Follow @tech_nuggetz — 4 free GitHub tools a day\n"
@@ -444,82 +410,7 @@ def publish_video():
             sb = json.load(f)
         caption = _format_instagram_caption(sb)
     print(f"    Instagram Caption:\n{caption}")
-
-    # A cover problem must never stop a post. Without one, Instagram shows the hook title.
-    cover_url = next(_upload_video_urls(OUTPUT_COVER), None) if os.path.exists(OUTPUT_COVER) else None
-
-    def create_container(video_url, cover_url):
-        cover = {"cover_url": cover_url} if cover_url else {"thumb_offset": "1000"}
-        return requests.post(
-            f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media",
-            data={
-                "media_type": "REELS",
-                "video_url": video_url,
-                "caption": caption,
-                "share_to_feed": "true",
-                # Instagram requires this for a realistic AI voice, and stops recommending Reels without it
-                "is_ai_generated": "true",
-                "access_token": IG_ACCESS_TOKEN,
-                **cover,
-            },
-            timeout=60,
-        ).json()
-
-    container_id = None
-    for video_url in _upload_video_urls(OUTPUT_VIDEO):
-        print("    Creating Instagram Container...")
-        res = create_container(video_url, cover_url)
-        if "id" not in res and cover_url:
-            print(f"    Cover was not accepted ({res}); continuing without it.")
-            cover_url = None
-            res = create_container(video_url, None)
-        if "id" not in res:
-            print(f"    Container failed for {video_url}: {res}; trying next host...")
-            continue
-        cid = res["id"]
-        print("    Waiting for Meta to process the video...")
-        for _ in range(20):
-            status_res = requests.get(
-                f"https://graph.facebook.com/{api_version}/{cid}",
-                params={"fields": "status_code", "access_token": IG_ACCESS_TOKEN},
-                timeout=60,
-            ).json()
-            status = status_res.get("status_code")
-            if status == "FINISHED":
-                container_id = cid
-                break
-            if status == "ERROR":
-                print("    Meta processing ERROR for this host; trying next host without the cover...")
-                cover_url = None
-                break
-            print(f"    Status: {status} - Waiting 15s...")
-            time.sleep(15)
-        if container_id:
-            print("    Processing complete. Waiting 60s for Meta's backend to sync...")
-            time.sleep(60)
-            break
-    if not container_id:
-        raise Exception("IG processing failed on every upload host.")
-
-    print("    Executing final publish...")
-    for attempt in range(3):
-        pub_res = requests.post(
-            f"https://graph.facebook.com/{api_version}/{IG_USER_ID}/media_publish",
-            data={"creation_id": container_id, "access_token": IG_ACCESS_TOKEN},
-            timeout=60,
-        ).json()
-
-        if "id" in pub_res:
-            print(f"✅ Published! Reel ID: {pub_res.get('id')}")
-            _report_ai_label(pub_res["id"], api_version)
-            return
-
-        print(f"    Publish attempt {attempt + 1} failed: {pub_res}")
-        if attempt < 2:
-            print("    Retrying in 30 seconds...")
-            time.sleep(30)
-
-    raise Exception(f"Publish failed after 3 attempts: {pub_res}")
+    publish_reel(OUTPUT_VIDEO, OUTPUT_COVER, caption)
 
 
 if __name__ == "__main__":
