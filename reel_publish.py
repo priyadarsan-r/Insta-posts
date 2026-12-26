@@ -1,9 +1,10 @@
 """Publish a Reel with the Instagram API.
 
 The video goes straight to Instagram. The temporary file hosts are only a fallback,
-because they are often down. The cover has to come from a public address, so it still
-uses them, but a missing cover never stops a post.
+because they are often down. The cover has to come from a public address, so it is
+served by this public repository. A missing cover never stops a post.
 """
+import base64
 import os
 import time
 
@@ -19,6 +20,30 @@ def _graph(method, path, **params):
     """The token travels in a header, so no error message or log line can contain it."""
     return requests.request(method, f"{GRAPH}/{path}", headers={"Authorization": f"Bearer {IG_ACCESS_TOKEN}"},
                             timeout=60, **({"data": params} if method == "POST" else {"params": params})).json()
+
+
+def _cover_url(path):
+    """Public address of the cover: a commit in this repository that belongs to no branch, so nothing piles up."""
+    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GH_TOKEN")
+    if not (repo and token and os.path.exists(path)):
+        return None
+
+    def create(kind, **body):
+        resp = requests.post(f"https://api.github.com/repos/{repo}/git/{kind}", json=body, timeout=60,
+                             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+        resp.raise_for_status()
+        return resp.json()["sha"]
+
+    try:
+        with open(path, "rb") as f:
+            blob = create("blobs", content=base64.b64encode(f.read()).decode(), encoding="base64")
+        tree = create("trees", tree=[{"path": "cover.jpg", "mode": "100644", "type": "blob", "sha": blob}])
+        url = f"https://raw.githubusercontent.com/{repo}/{create('commits', message='Reel cover', tree=tree)}/cover.jpg"
+        requests.head(url, timeout=30).raise_for_status()
+        return url
+    except (requests.RequestException, KeyError) as exc:
+        print(f"    ⚠️ The cover has no public address: {exc}")
+        return None
 
 
 def _public_urls(path):
@@ -85,9 +110,10 @@ def prepare_direct(video, caption, cover_url):
     """Send the file itself to Instagram. Returns a container that is ready to publish."""
     container_id = _create_container(caption, cover_url, upload_type="resumable")
     with open(video, "rb") as f:
-        res = requests.post(
-            f"https://rupload.facebook.com/ig-api-upload/{API_VERSION}/{container_id}", data=f, timeout=(20, 300),
-            headers={"Authorization": f"OAuth {IG_ACCESS_TOKEN}", "offset": "0", "file_size": str(os.path.getsize(video))}).json()
+        body = f.read()  # sent in one piece: Instagram refused the same file when it was streamed
+    res = requests.post(
+        f"https://rupload.facebook.com/ig-api-upload/{API_VERSION}/{container_id}", data=body, timeout=(20, 300),
+        headers={"Authorization": f"OAuth {IG_ACCESS_TOKEN}", "offset": "0", "file_size": str(len(body))}).json()
     if not res.get("success"):
         raise RuntimeError(f"upload failed: {res.get('debug_info', res)}")
     _wait_until_ready(container_id)
@@ -95,11 +121,12 @@ def prepare_direct(video, caption, cover_url):
 
 
 def _prepare(video, caption, cover_url):
-    for cover in dict.fromkeys((cover_url, None)):
+    for cover in (cover_url, cover_url, None):
         try:
             return prepare_direct(video, caption, cover)
         except (requests.RequestException, ValueError, RuntimeError, OSError) as exc:
             print(f"    ⚠️ Direct upload {'with' if cover else 'without'} the cover: {exc}")
+            time.sleep(20)
     for video_url in _public_urls(video):
         try:
             container_id = _create_container(caption, None, video_url=video_url)
@@ -122,8 +149,7 @@ def _report_ai_label(media_id):
 def publish_reel(video, cover, caption):
     if not IG_USER_ID or not IG_ACCESS_TOKEN:
         raise RuntimeError("Missing Instagram secrets (IG_USER_ID / IG_ACCESS_TOKEN).")
-    cover_url = next(_public_urls(cover), None) if os.path.exists(cover) else None
-    container_id = _prepare(video, caption, cover_url)
+    container_id = _prepare(video, caption, _cover_url(cover))
     print("    Processing complete. Waiting 60s for Meta's backend to sync...")
     time.sleep(60)
     for attempt in range(3):
