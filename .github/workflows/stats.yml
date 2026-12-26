@@ -30,13 +30,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release download reel-preview-pr-5
-          python -c "
-          import time, reel_publish as p
-          t = time.time()
-          p.prepare_direct('final_reel.mp4', 'Upload check', None)
-          print('Direct upload is ready to publish after', round(time.time() - t), 's')
-          url = next(p._public_urls('cover.jpg'), None)
-          print('Cover address:', bool(url))
-          p.prepare_direct('final_reel.mp4', 'Upload check', url)
-          print('Direct upload with a cover is ready to publish')
-          "
+          python upload_check.py
