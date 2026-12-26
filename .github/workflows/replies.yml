@@ -1,6 +1,7 @@
 name: Comment Replies
 
 # Sends the project link by DM to people who comment a Reel's word, and replies under the comment.
+# The worker in worker/ does the same within seconds. This is the backup, and Instagram never sends a second DM for a comment.
 # On a pull request it only checks the token and counts comments. It sends nothing.
 on:
   schedule:

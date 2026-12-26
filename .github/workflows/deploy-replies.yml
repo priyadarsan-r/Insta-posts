@@ -1,0 +1,63 @@
+name: Deploy Fast Replies
+
+# Puts worker/ on Cloudflare's free plan, where it checks the comments every 10 seconds.
+# Needs the repository secret CLOUDFLARE_API_TOKEN (Cloudflare template "Edit Cloudflare Workers").
+on:
+  push:
+    branches: [main]
+    paths: ['worker/**', '.github/workflows/deploy-replies.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-replies
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Check for the Cloudflare token
+        id: token
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else echo "::notice title=Fast replies::Not deployed yet, the secret CLOUDFLARE_API_TOKEN is missing."; fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ready
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.ready
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Find the Cloudflare account
+        if: steps.token.outputs.ready
+        run: |
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          url=https://api.cloudflare.com/client/v4/accounts
+          id=$(api "$url" | jq -r '.result[0].id // empty')
+          if [ -z "$id" ]; then echo "::error title=Fast replies::The Cloudflare token gives no access to an account."; exit 1; fi
+          echo "::add-mask::$id"
+          echo "CLOUDFLARE_ACCOUNT_ID=$id" >> "$GITHUB_ENV"
+          # Cloudflare wants every new account to pick a workers.dev name before the first deploy
+          if [ -z "$(api "$url/$id/workers/subdomain" | jq -r '.result.subdomain // empty')" ]; then
+            api -X PUT "$url/$id/workers/subdomain" -d "{\"subdomain\": \"replies-$(openssl rand -hex 5)\"}" | jq -r '"workers.dev name set: \(.success)"'
+          fi
+      - name: Deploy
+        if: steps.token.outputs.ready
+        working-directory: worker
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: |
+          npm ci --no-audit --no-fund
+          jq -n '{IG_USER_ID: env.IG_USER_ID, IG_ACCESS_TOKEN: env.IG_ACCESS_TOKEN}' > "$RUNNER_TEMP/secrets.json"
+          npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json"
+          rm "$RUNNER_TEMP/secrets.json"

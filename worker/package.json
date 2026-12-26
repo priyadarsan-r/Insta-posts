@@ -1,0 +1,6 @@
+{
+  "name": "insta-comment-replies",
+  "private": true,
+  "type": "module",
+  "devDependencies": {"wrangler": "4.177.0"}
+}

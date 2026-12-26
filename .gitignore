@@ -2,7 +2,8 @@ __pycache__/
 venv/
 models/
 build/
-reel/node_modules/
+node_modules/
+.wrangler/
 repos.json
 storyboard.json
 final_reel.mp4
