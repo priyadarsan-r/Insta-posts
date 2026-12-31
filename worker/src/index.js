@@ -1,6 +1,6 @@
-// Watches the comments of @tech_nuggetz and answers within seconds: whoever comments a Reel's word
-// gets the project link by DM, and a public reply that says so. Word and project come from the
-// caption, so new Reels work without any setup. Logs never contain names, texts or ids.
+// Watches the comments of @tech_nuggetz and answers within seconds: whoever comments on a Reel
+// gets the project link by DM, and a public reply that says so. Any comment counts, not only the
+// Reel's word. The project comes from the caption, so new Reels work without any setup. Logs never contain names, texts or ids.
 import {DurableObject} from 'cloudflare:workers';
 
 const EVERY = 10_000;
@@ -25,16 +25,9 @@ class GraphError extends Error {
   }
 }
 
-// The word and the project of a Reel, or null
-export const readCaption = (caption = '') => {
-  const keyword = caption.match(/Comment\s+["“]([A-Za-z0-9]+)["”]/);
-  const repo = caption.match(/⭐\s*([\w.-]+\/[\w.-]+)\s+on GitHub/);
-  return keyword && repo ? {keyword: keyword[1], repo: repo[1]} : null;
-};
-
-// The word counts anywhere and in any case: "Cube", "cube please", "#CUBE!"
-export const asksForLink = (text, keyword) =>
-  new RegExp(`(?<![\\p{L}\\p{N}_])${keyword}(?![\\p{L}\\p{N}_])`, 'iu').test(text ?? '');
+// The project of a Reel, or undefined
+const readCaption = (caption = '') => caption.match(/⭐\s*([\w.-]+\/[\w.-]+)\s+on GitHub/)?.[1];
+const ageOf = ({timestamp}) => Date.now() - Date.parse(timestamp.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
 
 export class CommentWatcher extends DurableObject {
   async start() {
@@ -69,21 +62,37 @@ export class CommentWatcher extends DurableObject {
     return data;
   }
 
+  // The viewers' comments to answer: one per person and Reel, and none this account has replied to
+  async unanswered(comments) {
+    const me = this.env.IG_USER_ID;
+    const done = new Set([me]);
+    const waiting = [];
+    for (const comment of comments) {
+      const replied = comment.replies?.data.some(({from}) => from?.id === me);
+      if (!replied && !(await this.ctx.storage.get(comment.id))) waiting.push(comment);
+      else if (comment.from) done.add(comment.from.id);
+    }
+    return waiting.filter(({from}) => {
+      if (done.has(from?.id)) return false;
+      if (from) done.add(from.id);
+      return true;
+    });
+  }
+
   async findRequests(all) {
     const wanted = [];
     let after;
     do {
       const page = await this.graph('GET', `${this.env.IG_USER_ID}/media`, {
         limit: 25,
-        fields: `caption,comments.limit(${all ? 50 : 20}){id,text,timestamp,from}`,
+        fields: `caption,comments.limit(${all ? 50 : 20}){id,timestamp,from,replies{from}}`,
         ...(after && {after}),
       });
       for (const {caption, comments} of page.data) {
-        const reel = readCaption(caption);
-        for (const {id, text, timestamp, from} of (reel && comments?.data) || []) {
-          const age = Date.now() - Date.parse(timestamp.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
-          if (from?.id !== this.env.IG_USER_ID && age < REPLY_WINDOW && asksForLink(text, reel.keyword)) wanted.push({id, repo: reel.repo});
-        }
+        const repo = readCaption(caption);
+        if (!repo || !comments) continue;
+        const recent = comments.data.filter((comment) => ageOf(comment) < REPLY_WINDOW);
+        wanted.push(...(await this.unanswered(recent)).map(({id}) => ({id, repo})));
       }
       after = all && page.paging?.next && page.paging.cursors?.after;
     } while (after);
@@ -100,11 +109,10 @@ export class CommentWatcher extends DurableObject {
     let replied = 0;
     for (const {id, repo} of await this.findRequests(all)) {
       if (sent + refused === MAX_SENDS) break; // the rest is found again by the next check
-      if (await this.ctx.storage.get(id)) continue;
       try {
         await this.graph('POST', `${this.env.IG_USER_ID}/messages`, {
           recipient: {comment_id: id},
-          message: {text: `Here's the link you asked for: https://github.com/${repo}`},
+          message: {text: `Thanks for your comment! Here's the link from the Reel: https://github.com/${repo}`},
         });
       } catch (error) {
         if (!(error instanceof GraphError) || STOP_CODES.includes(error.code)) throw error;
