@@ -1,7 +1,7 @@
-"""Send the project link by DM to people who comment a Reel's word, and tell them so under their comment.
+"""Send the project link by DM to everyone who comments on a Reel, and tell them so under their comment.
 
-The word and the project are read from each Reel's own caption, so new and old
-Reels work without any setup. Logs of this public repository never contain
+Any comment counts, not only the Reel's word. The project is read from each Reel's own
+caption, so new and old Reels work without any setup. Logs of this public repository never contain
 names, comment texts or message contents.
 
     python comment_replies.py check   # what the token may do and what would be sent
@@ -35,7 +35,6 @@ PUBLIC_REPLIES = (
     "It's in your DMs now 🚀 Have a look in Message Requests too",
 )
 
-KEYWORD_LINE = re.compile(r'Comment\s+["“]([A-Za-z0-9]+)["”]')
 REPO_LINE = re.compile(r"⭐\s*([\w.-]+/[\w.-]+)\s+on GitHub")
 
 
@@ -75,16 +74,31 @@ def posted_repos():
 
 
 def read_caption(caption, known_repos):
-    """(word, project) of a Reel, or None. Only projects this bot has posted are ever linked."""
-    keyword, repo = KEYWORD_LINE.search(caption or ""), REPO_LINE.search(caption or "")
-    if keyword and repo and repo[1].lower() in known_repos:
-        return keyword[1], repo[1]
-    return None
+    """The project of a Reel, or None. Only projects this bot has posted are ever linked."""
+    repo = REPO_LINE.search(caption or "")
+    return repo[1] if repo and repo[1].lower() in known_repos else None
 
 
-def asks_for_link(text, keyword):
-    """The word counts anywhere in the comment and in any case: 'Cube', 'cube please', '#CUBE!'."""
-    return re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", text or "", re.IGNORECASE) is not None
+def author(item):
+    return (item.get("from") or {}).get("id")
+
+
+def unanswered(comments, handled):
+    """Ids of the viewers' comments to answer: one per person and Reel, and none this account has replied to."""
+    done, waiting, ids = {IG_USER_ID}, [], []
+    for comment in comments:
+        replies = (comment.get("replies") or {}).get("data", [])
+        if comment["id"] not in handled and all(author(reply) != IG_USER_ID for reply in replies):
+            waiting.append(comment)
+        elif author(comment):
+            done.add(author(comment))
+    for comment in waiting:
+        person = author(comment)
+        if person not in done:
+            ids.append(comment["id"])
+            if person:
+                done.add(person)
+    return ids
 
 
 def parse_time(value):
@@ -92,7 +106,7 @@ def parse_time(value):
 
 
 def find_requests(now, handled):
-    """List (comment id, project) for every unanswered comment that contains its Reel's word."""
+    """List (comment id, project) for everyone who commented on a Reel and has no answer yet."""
     known = posted_repos()
     stats = {"reels": 0, "comments": 0}
     media = pages(f"{IG_USER_ID}/media", 50, fields="caption,comments_count")
@@ -100,20 +114,19 @@ def find_requests(now, handled):
     for index, item in enumerate(media):
         if index >= MAX_MEDIA:
             break
-        parsed = read_caption(item.get("caption"), known)
-        if not parsed:
+        repo = read_caption(item.get("caption"), known)
+        if not repo:
             continue
         stats["reels"] += 1
         if not item.get("comments_count"):
             continue
-        keyword, repo = parsed
-        for comment in pages(f"{item['id']}/comments", 50, fields="text,timestamp,from"):
+        recent = []
+        for comment in pages(f"{item['id']}/comments", 50, fields="timestamp,from,replies{from}"):
             if now - parse_time(comment["timestamp"]) > REPLY_WINDOW:
                 break  # newest first
-            stats["comments"] += 1
-            own = (comment.get("from") or {}).get("id") == IG_USER_ID
-            if not own and comment["id"] not in handled and asks_for_link(comment.get("text"), keyword):
-                found.append((comment["id"], repo))
+            recent.append(comment)
+        stats["comments"] += len(recent)
+        found += [(comment_id, repo) for comment_id in unanswered(recent, handled)]
     return found, stats
 
 
@@ -151,7 +164,7 @@ def send_links():
         for comment_id, repo in wanted[:MAX_SENDS]:
             try:
                 graph("POST", f"{IG_USER_ID}/messages", recipient={"comment_id": comment_id},
-                      message={"text": f"Here's the link you asked for: https://github.com/{repo}"})
+                      message={"text": f"Thanks for your comment! Here's the link from the Reel: https://github.com/{repo}"})
                 sent += 1
             except GraphError as exc:
                 # Token, permission and rate problems hit every comment: stop and try again next run
@@ -194,8 +207,8 @@ def check():
         notice(f"DM access: NO ({exc})")
     try:
         wanted, stats = find_requests(datetime.now(timezone.utc), {})
-        notice(f"{stats['reels']} Reels with a comment word, {stats['comments']} comments in the last 7 days, "
-               f"{len(wanted)} would get a DM")
+        notice(f"{stats['reels']} Reels with a link, {stats['comments']} comments in the last 7 days, "
+               f"{len(wanted)} people waiting for a DM")
     except GraphError as exc:
         notice(f"Reading comments: NO ({exc})")
 
